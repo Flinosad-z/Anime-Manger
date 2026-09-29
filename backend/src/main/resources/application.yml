@@ -1,0 +1,129 @@
+server:
+  port: 8080
+  # 本地工具，关掉 Spring 的默认错误页，异常统一走 GlobalExceptionHandler
+  error:
+    whitelabel:
+      enabled: false
+
+spring:
+  application:
+    name: smart-anime-backend
+  # 私有配置放 application-local.yml（已 gitignore），默认启用 local profile；
+  # 该文件不存在时 Spring Boot 只是跳过，不会启动失败
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/smart_anime?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:root}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: 0
+      timeout: 3s
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
+
+  # DeepSeek 兼容 OpenAI 协议，因此直接用 spring-ai 的 openai starter 指向它的 base-url。
+  # api-key 只从环境变量读，绝不把真实 Key 写进这个会提交的文件
+  ai:
+    openai:
+      base-url: https://api.deepseek.com
+      api-key: ${DEEPSEEK_API_KEY:sk-please-set-your-deepseek-api-key}
+      chat:
+        options:
+          model: deepseek-flash
+
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: GMT+8
+    default-property-inclusion: always
+
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
+
+mybatis-plus:
+  configuration:
+    # 实体驼峰字段映射到数据库下划线列，规格文档明确要求
+    map-underscore-to-camel-case: true
+    # 开发期打印 SQL，方便确认条件构造器生成的语句是否符合预期
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+app:
+  # mikan（蜜柑计划）
+  mikan:
+    primary-domain: https://mikanani.me
+    # 主站在部分地区被墙，失败时自动降级到这个域名
+    fallback-domain: https://mikanime.tv
+    user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+    timeout: 15s
+    # 个人 RSS token（mikan 个人订阅页可获取），留空则跳过 MyBangumi 订阅
+    rss-token: ""
+
+  # qBittorrent WebUI
+  qbittorrent:
+    # 必须与你在浏览器里访问 WebUI 的地址完全一致（含端口）：
+    # 这个值会被当作 Referer 发出去，不一致会一律 403。
+    #
+    # 这里写 8081 而不是 qBittorrent 默认的 8080，是因为本后端的 server.port 就是 8080。
+    # 两者填同一个端口时，请求会打到后端自己身上，得到的是一句 Spring 的
+    # "No static resource api/v2/auth/login."，看起来像账号密码错，其实根本不是。
+    # 所以请在 qBittorrent「工具 → 选项 → Web UI」里把端口改成 8081（或任何非 8080 的端口）。
+    url: http://127.0.0.1:8081
+    username: admin
+    password: adminadmin
+    category: 智能番剧库
+    save-path: D:/Anime
+    timeout: 10s
+
+  # PotPlayer
+  player:
+    # 留空则依次尝试：注册表 HKCU\Software\DAUM\PotPlayer64 → 默认安装路径
+    potplayer-path: ""
+    extra-args: ""
+
+  # Bangumi（海外服务，连不上会自动降级，不影响主流程）
+  bangumi:
+    enabled: true
+    timeout: 8s
+    # 例如 http://127.0.0.1:7890；国内直连 api.bgm.tv 会超时
+    proxy: ""
+    user-agent: SmartAnimeLibrary/1.0 (https://github.com/yourname/smart-anime)
+
+  # 订阅追番定时任务
+  subscription:
+    enabled: true
+    # 每 6 小时检查一次
+    cron: "0 0 */6 * * ?"
+
+  # 大模型调用
+  ai:
+    # 连接与读取超时。Spring AI 1.0.0 的 OpenAI 自动配置没有超时属性，
+    # 不设的话读取超时是无限等待，DeepSeek 不响应时前端会一直转圈
+    timeout: 30s
+
+logging:
+  level:
+    root: INFO
+    com.smartanime: DEBUG
+    org.springframework.ai: INFO

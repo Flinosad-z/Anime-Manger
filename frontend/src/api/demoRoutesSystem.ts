@@ -1,0 +1,146 @@
+import type { Subscription } from './types'
+import { demoDelay, demoState, fail, ok, parseBody } from './demoStore'
+import { demoHealth } from './demoData'
+import { findEpisode, type DemoRoute } from './demoHelpers'
+
+/* ---------------- 播放、订阅、系统、AI 会话 ---------------- */
+
+const POTPLAYER = 'C:\\Program Files\\DAUM\\PotPlayer\\PotPlayerMini64.exe'
+
+export const systemRoutes: DemoRoute[] = [
+  /* 播放 */
+  [
+    'GET',
+    /^\/play\/status$/,
+    () => ok({ available: true, playerPath: POTPLAYER, message: 'PotPlayer 可用' }),
+  ],
+  [
+    'POST',
+    /^\/play\/episode\/(\d+)$/,
+    ({ params }) => {
+      const ep = findEpisode(Number(params[0]))
+      if (!ep) return fail('未找到该剧集', 404)
+      if (ep.status !== 'READY') return fail('该集尚未下载完成，无法播放', 409)
+      return ok({
+        success: true,
+        playerPath: POTPLAYER,
+        filePath: ep.filePath,
+        message: `已启动播放：第${ep.episodeNo}话`,
+      })
+    },
+  ],
+  [
+    'POST',
+    /^\/play\/file$/,
+    ({ body }) => {
+      const { filePath } = parseBody<{ filePath: string }>(body)
+      if (!filePath) return fail('缺少文件路径', 400)
+      return ok({ success: true, filePath, message: '已启动播放' })
+    },
+  ],
+  [
+    'PUT',
+    /^\/play\/episode\/(\d+)\/progress$/,
+    ({ params, body }) => {
+      const ep = findEpisode(Number(params[0]))
+      if (!ep) return fail('未找到该剧集', 404)
+      ep.progressSeconds = parseBody<{ progressSeconds: number }>(body).progressSeconds ?? 0
+      return ok(ep)
+    },
+  ],
+
+  /* 订阅 */
+  ['GET', /^\/subscriptions$/, () => ok([...demoState.subscriptions])],
+  [
+    'POST',
+    /^\/subscriptions$/,
+    ({ body }) => {
+      const payload = parseBody<Partial<Subscription>>(body)
+      const anime = demoState.animes.find((a) => a.id === payload.animeId)
+      const sub: Subscription = {
+        id: demoState.nextSubId++,
+        animeId: payload.animeId ?? null,
+        animeTitle: anime?.title ?? '未关联番剧',
+        mikanBangumiId: payload.mikanBangumiId ?? null,
+        subgroupId: payload.subgroupId ?? null,
+        subgroupName: payload.subgroupName ?? null,
+        keyword: payload.keyword ?? null,
+        resolutionPrefer: payload.resolutionPrefer ?? '1080p',
+        languagePrefer: payload.languagePrefer ?? '简体',
+        autoDownload: payload.autoDownload ?? true,
+        enabled: payload.enabled ?? true,
+        lastCheckAt: null,
+        lastSeenHash: null,
+      }
+      demoState.subscriptions.unshift(sub)
+      return ok(sub)
+    },
+  ],
+  [
+    'PUT',
+    /^\/subscriptions\/(\d+)$/,
+    ({ params, body }) => {
+      const sub = demoState.subscriptions.find((s) => s.id === Number(params[0]))
+      if (!sub) return fail('未找到该订阅', 404)
+      Object.assign(sub, parseBody<Partial<Subscription>>(body))
+      return ok(sub)
+    },
+  ],
+  [
+    'DELETE',
+    /^\/subscriptions\/(\d+)$/,
+    ({ params }) => {
+      demoState.subscriptions = demoState.subscriptions.filter((s) => s.id !== Number(params[0]))
+      return ok(true)
+    },
+  ],
+  [
+    'POST',
+    /^\/subscriptions\/(\d+)\/check$/,
+    async ({ params }) => {
+      await demoDelay(640)
+      const sub = demoState.subscriptions.find((s) => s.id === Number(params[0]))
+      if (!sub) return fail('未找到该订阅', 404)
+      sub.lastCheckAt = new Date().toISOString()
+      return ok({ found: 1, submitted: sub.autoDownload ? 1 : 0, message: '发现 1 个新资源' })
+    },
+  ],
+
+  /* 系统 */
+  [
+    'GET',
+    /^\/system\/health$/,
+    async () => {
+      await demoDelay(600)
+      return ok({ checkedAt: new Date().toISOString(), items: demoHealth() })
+    },
+  ],
+  [
+    'GET',
+    /^\/system\/config$/,
+    () =>
+      ok({
+        mikan: { 'primary-domain': 'https://mikanani.me', 'fallback-domain': 'https://mikanime.tv' },
+        qbittorrent: {
+          url: 'http://127.0.0.1:8081',
+          username: 'admin',
+          password: '******',
+          category: '智能番剧库',
+          'save-path': 'D:/Anime',
+        },
+        player: { 'potplayer-path': '', 'extra-args': '' },
+        bangumi: { enabled: true, timeout: '8s', proxy: '', 'user-agent': 'SmartAnimeLibrary/1.0' },
+        subscription: { enabled: true, cron: '0 0 */6 * * ?' },
+        ai: {
+          'base-url': 'https://api.deepseek.com',
+          'api-key': 'sk-****************',
+          model: 'deepseek-flash',
+          timeout: '30s',
+        },
+      }),
+  ],
+
+  /* AI 会话历史 */
+  ['GET', /^\/ai\/history\/[^/]+$/, () => ok([])],
+  ['DELETE', /^\/ai\/history\/[^/]+$/, () => ok(true)],
+]

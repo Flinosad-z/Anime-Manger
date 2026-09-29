@@ -1,0 +1,82 @@
+# ============================================================
+# 智能番剧库 — 用户私有配置示例
+#
+# 用法：
+#   1. 复制本文件为 application-local.yml（同目录）
+#   2. 把下面的占位值换成你自己的真实配置
+#   3. application-local.yml 已在 .gitignore 中，不会被提交
+#
+# 本文件里的值会覆盖 application.yml 中的同名项。
+# ============================================================
+
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/smart_anime?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: root
+    # 你的 MySQL 密码
+    password: 你的MySQL密码
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      password:
+      database: 0
+
+  ai:
+    openai:
+      # DeepSeek 兼容 OpenAI 协议
+      base-url: https://api.deepseek.com
+      # 在 https://platform.deepseek.com 申请，形如 sk-xxxxxxxxxxxxxxxx
+      api-key: sk-你的DeepSeek密钥
+      chat:
+        options:
+          model: deepseek-flash
+
+app:
+  mikan:
+    # 主站被墙时自动降级到 fallback-domain
+    primary-domain: https://mikanani.me
+    fallback-domain: https://mikanime.tv
+    # 可选：登录 mikan 后从个人订阅页复制的 RSS token
+    rss-token: ""
+
+  qbittorrent:
+    # 必须与你在浏览器里访问 qBittorrent WebUI 的地址完全一致（含端口），
+    # 这个值会被当作 Referer 发送，不一致会 403。
+    #
+    # 【端口不要填 8080】后端自己就占了 8080。填 8080 的话请求会打到后端身上，
+    # 返回 "No static resource api/v2/auth/login."，很容易被误当成密码错。
+    # 请在 qBittorrent「工具 → 选项 → Web UI」里把端口改成 8081（或其它非 8080 的值），
+    # 再按下面这样填。
+    url: http://127.0.0.1:8081
+    username: admin
+    password: 你的qBittorrent密码
+    category: 智能番剧库
+    save-path: D:/Anime
+    timeout: 10s
+
+  player:
+    # 留空则自动探测（注册表 → 默认安装路径）；
+    # 装在非默认位置时在这里显式指定，例如：
+    # potplayer-path: D:/PotPlayer/PotPlayerMini64.exe
+    potplayer-path: ""
+    extra-args: ""
+
+  bangumi:
+    enabled: true
+    timeout: 8s
+    # api.bgm.tv 与封面 CDN 都是海外服务，国内直连会超时。
+    # 有代理就填上，没有就留空（功能会自动降级，不影响下载与播放）
+    proxy: ""
+    user-agent: SmartAnimeLibrary/1.0 (https://github.com/yourname/smart-anime)
+
+  subscription:
+    enabled: true
+    cron: "0 0 */6 * * ?"
+
+  ai:
+    # 连接与读取超时，默认 30s。
+    # Spring AI 1.0.0 的 OpenAI 自动配置没有超时属性，缺省是无限等待，
+    # 认为 30s 太长或太短时改这里
+    timeout: 30s

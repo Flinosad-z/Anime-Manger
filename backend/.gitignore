@@ -1,0 +1,22 @@
+# 私有配置：包含真实数据库密码、qBittorrent 密码、DeepSeek API Key
+application-local.yml
+application-local.yaml
+application-local.properties
+
+target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.project
+.classpath
+
+*.log
+logs/
+.DS_Store
