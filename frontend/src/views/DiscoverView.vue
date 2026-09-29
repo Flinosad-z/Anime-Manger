@@ -37,6 +37,21 @@ const activeFilterCount = computed(
 )
 const hasMore = computed(() => results.value.length < total.value)
 
+/**
+ * 一条都没筛到时，如果原因出在字幕组上，就把这个关键词下真实存在的字幕组列出来。
+ *
+ * 死路要变成下一步动作：用户看到 0 条时最需要知道的是「我报的这个名字，这个关键词下
+ * 到底有没有人这么写」。不列的话，他只能自己一个个去试下拉选项。
+ */
+const subgroupHint = computed(() => {
+  if (!searched.value || loading.value || total.value > 0 || !subgroup.value) return ''
+  const others = subgroups.value.filter((name) => name !== subgroup.value)
+  if (!others.length) return ''
+  const shown = others.slice(0, 6).join(' / ')
+  const rest = others.length > 6 ? ` 等共 ${others.length} 个` : ''
+  return `按字幕组「${subgroup.value}」没筛到。这个关键词下实际存在的字幕组有：${shown}${rest}。`
+})
+
 async function runSearch(targetPage = 1) {
   const kw = keyword.value.trim()
   if (!kw) {
@@ -59,7 +74,12 @@ async function runSearch(targetPage = 1) {
     results.value = targetPage === 1 ? data.list : [...results.value, ...data.list]
     total.value = data.total
     searched.value = true
-    if (targetPage === 1) void router.replace({ query: { keyword: kw } })
+    if (targetPage === 1) {
+      void router.replace({ query: { keyword: kw } })
+      // 字幕组候选要跟着关键词走。以前只在页面加载时拉过一次，所以用搜索框现场搜索时
+      // 下拉永远是空的，AI 也就拿不到候选——它回「因无候选字幕组，无法匹配」正是这么来的
+      void loadSubgroups()
+    }
   } catch (error) {
     errorText.value = describeError(error)
     if (targetPage === 1) {
@@ -76,10 +96,24 @@ async function loadSubgroups() {
   if (!kw) return
   try {
     const list = await resourceApi.subgroups(kw)
-    subgroups.value = list.map((item) => item.subgroup)
+    subgroups.value = withActiveSubgroup(list.map((item) => item.subgroup))
   } catch {
-    subgroups.value = []
+    // 候选拉不到（mikan 抖动、字幕组统计失败、演示模式兜底）时，至少把当前生效的
+    // 字幕组留在下拉里——否则下拉显示「全部字幕组」而请求实际带着条件，页面在说谎
+    subgroups.value = subgroup.value ? [subgroup.value] : []
   }
+}
+
+/**
+ * 当前生效的字幕组一定要出现在选项里。
+ *
+ * AI 给的名字可能不在候选列表里（用户说的是简称，或这个关键词下没人这么写），
+ * 这时下拉框选不中任何一项，浏览器会退回显示第一项「全部字幕组」——
+ * 看起来没筛，实际筛了，而且筛出 0 条，用户完全找不到原因。
+ */
+function withActiveSubgroup(names: string[]): string[] {
+  if (!subgroup.value || names.includes(subgroup.value)) return names
+  return [...names, subgroup.value]
 }
 
 function setResolution(value: string) {
@@ -105,7 +139,12 @@ function setSort(value: ResourceSort | '') {
 function applyAiFilters(filters: AiFilterResult) {
   if (filters.resolution) resolution.value = filters.resolution
   if (filters.language) language.value = filters.language
-  if (filters.subgroup) subgroup.value = filters.subgroup
+  if (filters.subgroup) {
+    subgroup.value = filters.subgroup
+    // 先补进选项再重搜。loadSubgroups 也会保证这一点，但它是异步的，
+    // 中间那一小段下拉会显示「全部字幕组」，而请求已经带着条件了
+    subgroups.value = withActiveSubgroup(subgroups.value)
+  }
   if (filters.sort) sort.value = filters.sort
   ui.toast.info('已应用 AI 筛选条件', '正在按新条件重新搜索')
   void runSearch(1)
@@ -197,6 +236,7 @@ onMounted(() => {
         :active-filter-count="activeFilterCount"
         :has-more="hasMore"
         :total="total"
+        :subgroup-hint="subgroupHint"
         @retry="runSearch(1)"
         @reset="resetFilters"
         @download="(resource) => (submitTarget = resource)"

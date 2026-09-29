@@ -225,7 +225,7 @@ AI 相关共 4 个端点：`POST /api/ai/chat`（SSE 流式对话）、`POST /ap
 
 ```bash
 cd backend
-mvn test        # 59 个用例，不需要 MySQL / Redis / DeepSeek，离线可跑
+mvn test        # 69 个用例，不需要 MySQL / Redis / DeepSeek，离线可跑
 ```
 
 这些测试不碰数据库，因此拿到任何一台机器上都能验证：
@@ -234,7 +234,7 @@ mvn test        # 59 个用例，不需要 MySQL / Redis / DeepSeek，离线可�
 |---|---|
 | `SpringAiWiringTest` | Spring AI 能否真的装配出 `ChatModel` Bean（防止版本错配在启动期才炸） |
 | `AiControllerFilterTest` | `POST /api/ai/filter` 的路径与响应字段名（前端按 key 取值） |
-| `FilterTextParserTest` | AI 不可用时的规则兜底与结果归一化 |
+| `FilterTextParserTest` | AI 不可用时的规则兜底与结果归一化（包括不丢掉用户说出口的字幕组） |
 | `SystemConfigDTOTest` | `/api/system/config` 的分组结构与 kebab-case 键名 |
 | `HealthDTOTest` | `/api/system/health` 的 `items` 形状与 `state` 语义 |
 | `SubscriptionDTOTest` | `/api/subscriptions` 的 `animeTitle` / `subgroupName` 等显示字段 |
@@ -243,6 +243,7 @@ mvn test        # 59 个用例，不需要 MySQL / Redis / DeepSeek，离线可�
 | `ScheduledAnnotationTest` | 全部 `@Scheduled` 的合法性（cron 不能配 `initialDelay`，否则应用直接起不来） |
 | `QBittorrentLoginMessageTest` | 登录失败时提示的方向（地址填错时绝不能报成「账号密码不对」） |
 | `DownloadImportMessageTest` | 入库提示的方向（一集没登记时，文案不能让人以为入库成功了） |
+| `SubgroupMatchTest` | 字幕组匹配的方向（「喵萌」要能筛到「喵萌奶茶屋」，但单个字不能命中一切） |
 
 前八个守的是同一类问题：**字段名对不上不会抛错**。前端按 key 取值，
 取不到就是空白、兜底文案或错误结论（比如播放器明明装好了却显示「未检测到」），
@@ -254,10 +255,11 @@ mvn test        # 59 个用例，不需要 MySQL / Redis / DeepSeek，离线可�
 `imported`（是否已入库），集数若也叫 `imported` 就成了同名不同义，所以新契约叫 `importedEpisodes`，
 测试里专门断言了 `imported` 这个键不存在。
 
-后三个守的是另一类：**结论本身就是错的**。`@Scheduled` 写错不是悄悄失效，而是启动即崩
+后四个守的是另一类：**结论本身就是错的**。`@Scheduled` 写错不是悄悄失效，而是启动即崩
 （普通单元测试不加载完整上下文，测不到）；登录报错指错方向则会让人去改根本没问题的地方；
-入库提示说谎更隐蔽 —— 任务没关联番剧时后端一集都没写，页面却报「已同步到剧集表」。
-两者的共同点是「构建绿、测试绿、但东西不能用」，所以各留了一个守卫。
+入库提示说谎更隐蔽 —— 任务没关联番剧时后端一集都没写，页面却报「已同步到剧集表」；
+字幕组按精确相等去筛同样会给出一个错误的结论：「这个字幕组没做这部番」，而真相只是
+用户说的是简称。它们的共同点是「构建绿、测试绿、但东西不能用」，所以各留了一个守卫。
 
 前端类型检查：
 
@@ -272,7 +274,11 @@ npm run typecheck
 
 - **筛选解析**（`/api/ai/filter`）出错时，后端改用规则解析，并在返回的 `explain` 里注明
   「已用规则解析」。接口本身不会因为模型出错而失败。
-- **模型编造的字幕组名会被丢弃**，而不是留给前端去精确匹配筛出 0 条。
+- **用户说出口的字幕组条件不会被丢掉。** 模型报的名字对不上候选字幕组时，只要这个名字确实
+  出现在用户原话里，就照样带下去，由资源搜索做包含匹配——说「喵萌」能筛到「喵萌奶茶屋」，
+  联合出品的「喵萌奶茶屋&LoliHouse」也算。只有模型凭空编的名字（候选里没有、原话里也没有）
+  才被丢弃。真一条都筛不到时，页面显示 0 条并列出这个关键词下实际存在的字幕组，
+  而不是让人对着空白猜自己是不是写错了。
 - **模型返回的等价写法会被归一**，例如 `1080P` → `1080p`、`简中` → `简体`、`按体积最大` → `size`。
 - **后端整体连不上时**，前端再用本地规则兜底一次，保证筛选面板仍然可用。
 

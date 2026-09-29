@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -87,6 +88,19 @@ public class FilterTextParser {
     /** 模型常把「字幕组」当成名称的一部分带出来，匹配前先摘掉 */
     private static final Pattern SUBGROUP_SUFFIX = Pattern.compile("(字幕组|字幕社|字幕)$");
 
+    /**
+     * 从原话里认字幕组：「优先喵萌字幕组」这种说法里，「字幕组」三个字前面就是名字。
+     *
+     * <p>只在候选列表比对不出结果时才用得上——有候选的时候，候选名本身的包含关系
+     * 比这条正则可靠得多。</p>
+     */
+    private static final Pattern SUBGROUP_IN_TEXT =
+            Pattern.compile("([^\\s，,。.；;、：:\"'“”（）()【】\\[\\]]{2,12})字幕[组社]");
+
+    /** 抓到的名字前面常挂着这类引导词：「优先喵萌」「要喵萌」，它们不是名字的一部分。长的写在前面 */
+    private static final Pattern SUBGROUP_LEAD_IN =
+            Pattern.compile("^(最好是|比较喜欢|想看|要看|首选|优先|首先|最好|喜欢|要|用|选|找|来|给)");
+
     private static Map.Entry<Pattern, String> pattern(String regex, String value) {
         return Map.entry(Pattern.compile(regex, Pattern.CASE_INSENSITIVE), value);
     }
@@ -104,7 +118,7 @@ public class FilterTextParser {
         String resolution = firstMatch(RESOLUTION_PATTERNS, source);
         String language = firstMatch(LANGUAGE_PATTERNS, source);
         String sort = firstMatch(SORT_PATTERNS, source);
-        String subgroup = matchSubgroup(extractSubgroupGuess(source, knownSubgroups), knownSubgroups);
+        String subgroup = matchSubgroup(null, knownSubgroups, source);
 
         AiFilterResult result = new AiFilterResult();
         result.setResolution(resolution);
@@ -135,7 +149,7 @@ public class FilterTextParser {
         String resolution = canonical(raw == null ? null : raw.getResolution(), RESOLUTION_ALIASES);
         String language = canonical(raw == null ? null : raw.getLanguage(), LANGUAGE_ALIASES);
         String sort = canonical(raw == null ? null : raw.getSort(), SORT_ALIASES);
-        String subgroup = matchSubgroup(raw == null ? null : raw.getSubgroup(), knownSubgroups);
+        String subgroup = matchSubgroup(raw == null ? null : raw.getSubgroup(), knownSubgroups, originalText);
 
         // 模型一个字段都没给出时，它多半是没读懂或返回了空 JSON，
         // 这时相对「返回全空」而言，规则解析反而更可能命中用户意图
@@ -151,35 +165,62 @@ public class FilterTextParser {
         result.setSort(sort);
         result.setSubgroup(subgroup);
         result.setKeyword(echoKeyword(animeKeyword, originalText));
-        result.setExplain(explain(raw, result, knownSubgroups));
+        result.setExplain(explain(raw, result));
         return result;
     }
 
     /**
-     * 模型给的字幕组名 → 候选列表里的真实名称。
+     * 模型给的字幕组名 → 真正拿去筛选的名字。
      *
-     * <p>匹配分三档，取第一个命中的：完全相等 → 候选名包含猜测 → 猜测包含候选名。
-     * 第三档是为了处理用户说的是全称、候选里反而是简称的情况。多义时取最短的那个，
-     * 即最通用的一个（「喵萌』同时命中「喵萌奶茶屋」和「喵萌奶茶屋&LoliHouse」时选前者）。</p>
+     * <p>先在候选列表里对齐：完全相等 → 候选名包含猜测 → 猜测包含候选名，多义时取最短的那个
+     * （「喵萌」同时命中「喵萌奶茶屋」和「喵萌奶茶屋&LoliHouse」时选前者）。
+     * 包含档是为了处理用户说简称、候选里是全称的情况。</p>
      *
-     * <p>对不上就返回 null，即放弃这个条件。这一点是刻意的：资源筛选按字幕组做**精确匹配**，
-     * 留一个编造的名字过去只会筛出 0 条，不如不带条件。</p>
+     * <p><b>对齐不上时不再丢掉这个条件</b>（2026-09-29 改）。以前这里返回 null，
+     * 理由是「资源筛选按字幕组做精确匹配，留一个编造的名字过去只会筛出 0 条」。
+     * 现在两件事都变了：{@code ResourceService.subgroupMatches} 会做包含匹配，
+     * 「喵萌」筛得到「喵萌奶茶屋」；真的一条都筛不到时，前端会如实显示 0 条并列出
+     * 这个关键词下真实存在的字幕组，用户一眼看得出是自己报的名字不对。</p>
+     *
+     * <p>丢掉条件反而是更坏的结果——结果里混着别的字幕组，而用户完全看不出
+     * 自己要的那个条件已经被悄悄忽略了。</p>
+     *
+     * <p>唯一的例外是模型凭空编的名字：候选里没有、用户原话里也没有，照旧丢掉。
+     * 「用户有没有说过」是硬事实，不需要推断，所以这条兜底比看着像不像可靠得多。</p>
+     *
+     * @param guess          模型给的名字，或 {@link #extractSubgroupGuess} 从原话里认出来的名字
+     * @param knownSubgroups 候选字幕组，可为空（关键词还没搜过，或统计失败）
+     * @param originalText   用户原话，用来判断这个名字到底是不是用户说的
      */
-    private String matchSubgroup(String guess, List<String> knownSubgroups) {
+    private String matchSubgroup(String guess, List<String> knownSubgroups, String originalText) {
         String cleaned = clean(guess);
         if (cleaned.isEmpty()) {
-            return null;
+            // 模型没给名字（按老规则它就是这么「留空」的）时不认命：名字既然是用户说出口的，
+            // 原话里一定找得到，这一步不必依赖模型配合
+            cleaned = clean(extractSubgroupGuess(originalText, knownSubgroups));
+            if (cleaned.isEmpty()) {
+                return null;
+            }
         }
         String stripped = SUBGROUP_SUFFIX.matcher(cleaned).replaceAll("").trim();
         if (stripped.isEmpty()) {
             stripped = cleaned;
         }
-        if (knownSubgroups == null || knownSubgroups.isEmpty()) {
-            // 没有候选可比对（关键词还没搜过，或字幕组统计失败了）。
-            // 此时无从判断真假，保留用户的意图比直接丢掉更有用，explain 里会说明未经校验。
+        String aligned = alignToCandidates(stripped, knownSubgroups);
+        if (aligned != null) {
+            return aligned;
+        }
+        if (appearsIn(stripped, originalText)) {
             return stripped;
         }
+        return null;
+    }
 
+    /** 拿名字去候选列表里对齐；候选为空或对不上时返回 null */
+    private String alignToCandidates(String stripped, List<String> knownSubgroups) {
+        if (knownSubgroups == null || knownSubgroups.isEmpty()) {
+            return null;
+        }
         String lower = stripped.toLowerCase(Locale.ROOT);
         for (String candidate : knownSubgroups) {
             if (clean(candidate).equalsIgnoreCase(stripped)) {
@@ -206,51 +247,75 @@ public class FilterTextParser {
         return best;
     }
 
+    /** 这个名字是否出现在用户原话里（忽略空白与大小写） */
+    private boolean appearsIn(String guess, String text) {
+        String wanted = squash(guess);
+        return !wanted.isEmpty() && squash(text).contains(wanted);
+    }
+
+    private String squash(String value) {
+        return clean(value).replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+    }
+
     /**
-     * 从原话里直接找候选字幕组。
+     * 从原话里直接认字幕组。
      *
-     * <p>比让模型猜更可靠：候选名就摆在眼前，包含关系是确定的事实，不需要推断。
-     * 用户说「优先喵萌字幕组」而候选里有「喵萌奶茶屋」时，这一步就能直接命中。</p>
+     * <p>比让模型猜更可靠：候选名和原文都摆在眼前，包含关系是确定的事实，不需要推断。
+     * 用户说「优先喵萌字幕组」而候选里有「喵萌奶茶屋」时，第一步就命中了。</p>
+     *
+     * <p>三步依次退化：候选名整体出现在原文 → 候选名的前缀出现在原文（对付简称）
+     * → 直接按「XX字幕组」从原文里认。最后一步是给「候选帮不上忙」准备的——
+     * 关键词还没搜过、字幕组统计失败，或者用户说的那个名字这个关键词下确实没人用过。
+     * 没有这一步，这几种情况下字幕组条件必然丢失，而那正是用户最想表达的条件。</p>
      */
     private String extractSubgroupGuess(String text, List<String> knownSubgroups) {
-        if (text == null || text.isBlank() || knownSubgroups == null) {
+        if (text == null || text.isBlank()) {
             return null;
         }
-        String best = null;
-        for (String candidate : knownSubgroups) {
-            String name = clean(candidate);
-            if (!name.isEmpty() && text.contains(name)
-                    && (best == null || name.length() > best.length())) {
-                best = candidate;
+        if (knownSubgroups != null && !knownSubgroups.isEmpty()) {
+            String best = null;
+            for (String candidate : knownSubgroups) {
+                String name = clean(candidate);
+                if (!name.isEmpty() && text.contains(name)
+                        && (best == null || name.length() > best.length())) {
+                    best = candidate;
+                }
+            }
+            if (best != null) {
+                return best;
+            }
+            // 候选名没有整体出现，可能是简称（「喵萌」vs「喵萌奶茶屋」），
+            // 退一步用候选名的前缀去原文里找
+            for (String candidate : knownSubgroups) {
+                String name = clean(candidate);
+                for (int len = name.length() - 1; len >= 2; len--) {
+                    if (text.contains(name.substring(0, len))) {
+                        return name.substring(0, len);
+                    }
+                }
             }
         }
-        if (best != null) {
-            return best;
-        }
-        // 候选名没有整体出现，可能是简称（「喵萌」vs「喵萌奶茶屋」），
-        // 退一步用候选名的前缀去原文里找
-        for (String candidate : knownSubgroups) {
-            String name = clean(candidate);
-            for (int len = name.length() - 1; len >= 2; len--) {
-                if (text.contains(name.substring(0, len))) {
-                    return name.substring(0, len);
-                }
+        Matcher matcher = SUBGROUP_IN_TEXT.matcher(text);
+        while (matcher.find()) {
+            String name = SUBGROUP_LEAD_IN.matcher(matcher.group(1).trim()).replaceAll("").trim();
+            if (name.length() >= 2) {
+                return name;
             }
         }
         return null;
     }
 
-    private String explain(AiFilterResult raw, AiFilterResult normalized, List<String> knownSubgroups) {
+    private String explain(AiFilterResult raw, AiFilterResult normalized) {
         String fromModel = raw == null ? null : raw.getExplain();
         if (fromModel != null && !fromModel.isBlank()) {
             return fromModel.trim();
         }
         List<String> parts = summarize(normalized);
         StringBuilder builder = new StringBuilder("已识别：").append(String.join("、", parts));
-        if (knownSubgroups != null && !knownSubgroups.isEmpty()
-                && normalized.getSubgroup() == null
-                && raw != null && !clean(raw.getSubgroup()).isEmpty()) {
-            builder.append("（提到的字幕组不在当前结果里，已忽略）");
+        // 走到这里只剩一种情况：模型报的字幕组既不在候选里、也没在用户原话里出现过，
+        // 那就是它自己编的。用户自己说过的名字不会再被丢掉，所以措辞也改了。
+        if (normalized.getSubgroup() == null && raw != null && !clean(raw.getSubgroup()).isEmpty()) {
+            builder.append("（提到的字幕组不在候选里，也没在你说的那句话里出现过，已忽略）");
         }
         return builder.toString();
     }

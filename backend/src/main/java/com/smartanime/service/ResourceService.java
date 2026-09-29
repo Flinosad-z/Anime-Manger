@@ -223,9 +223,43 @@ public class ResourceService {
                         || resolution.equalsIgnoreCase(item.getResolution()))
                 .filter(item -> language == null || language.isBlank()
                         || languageMatches(language, item.getLanguage()))
-                .filter(item -> subgroup == null || subgroup.isBlank()
-                        || subgroup.equalsIgnoreCase(item.getSubgroup()))
+                .filter(item -> subgroupMatches(subgroup, item.getSubgroup()))
                 .collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    /**
+     * 字幕组筛选：先精确，再退化为互相包含。
+     *
+     * <p>为什么不保持原来的纯精确匹配：用户和 AI 说出口的往往是简称。「优先喵萌字幕组」
+     * 对应的资源里写的是「喵萌奶茶屋」，纯精确匹配筛出 0 条，看起来就像这个字幕组没做这部番——
+     * 用户没有任何线索看出是匹配方式的问题。</p>
+     *
+     * <p>包含方向是双向的：既认「筛选词 ⊂ 资源名」（喵萌 ⊂ 喵萌奶茶屋），
+     * 也认「资源名 ⊂ 筛选词」（用户写了全称、资源里反而是简称）。
+     * 短于 2 个字的一侧不参与包含——单个字（如「A」「喵」）几乎能命中所有名字，那种匹配没法解释。</p>
+     *
+     * <p>刻意不做拼音、编辑距离之类的近似匹配：匹配错了要能一眼看出为什么，
+     * 猜来猜去的匹配在筛出意外结果时根本没法排查。</p>
+     */
+    public static boolean subgroupMatches(String filter, String itemSubgroup) {
+        if (filter == null || filter.isBlank()) {
+            return true;
+        }
+        if (itemSubgroup == null || itemSubgroup.isBlank()) {
+            return false;
+        }
+        String wanted = normalizeSubgroupName(filter);
+        String actual = normalizeSubgroupName(itemSubgroup);
+        if (wanted.equals(actual)) {
+            return true;
+        }
+        return (wanted.length() >= 2 && actual.contains(wanted))
+                || (actual.length() >= 2 && wanted.contains(actual));
+    }
+
+    /** 比对前统一去掉所有空白并转小写：mikan 的字幕组名里空格位置并不统一 */
+    private static String normalizeSubgroupName(String value) {
+        return value.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
     }
 
     /**

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import SkeletonBlock from '@/components/ui/SkeletonBlock.vue'
@@ -18,6 +19,8 @@ const props = defineProps<{
   activeFilterCount: number
   hasMore: boolean
   total: number
+  /** 一条都没筛到且原因出在字幕组上时，由页面算好的说明；为空则用通用文案 */
+  subgroupHint: string
 }>()
 
 const emit = defineEmits<{
@@ -26,6 +29,15 @@ const emit = defineEmits<{
   (e: 'download', resource: Resource): void
   (e: 'load-more'): void
 }>()
+
+// 空结果的文案由页面决定：字幕组对不上时，泛泛地说「试试放宽分辨率或语言」是错的，
+// 用户该做的是换一个真正存在的字幕组名
+const emptyDescription = computed(() => {
+  const base = `「${props.keyword}」在当前筛选条件下没有结果`
+  return props.subgroupHint
+    ? `${base}。${props.subgroupHint}`
+    : `${base}，试试放宽分辨率或语言，或者换个关键词。`
+})
 </script>
 
 <template>
@@ -58,7 +70,7 @@ const emit = defineEmits<{
     <EmptyState
       v-else-if="!props.results.length"
       title="没有匹配的资源"
-      :description="`「${props.keyword}」在当前筛选条件下没有结果，试试放宽分辨率或语言，或者换个关键词。`"
+      :description="emptyDescription"
     >
       <button v-if="props.activeFilterCount" class="btn" type="button" @click="emit('reset')">
         清空筛选条件

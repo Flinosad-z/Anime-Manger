@@ -22,6 +22,11 @@ const SORT_PATTERNS: Array<[RegExp, ResourceSort]> = [
   [/做种|种子多|速度|快/, 'seeders'],
 ]
 
+/** 「XX字幕组」这种说法里，名字就在「字幕组」前面 */
+const SUBGROUP_PATTERN = /([^\s，,。.；;、：:"'“”（）()【】[\]]{2,12})字幕[组社]/
+/** 抓到的名字前面常挂着引导词，它们不是名字的一部分。长的写在前面 */
+const SUBGROUP_LEAD_IN = /^(最好是|比较喜欢|想看|要看|首选|优先|首先|最好|喜欢|要|用|选|找|来|给)/
+
 /**
  * 本地兜底解析：当 /api/ai/filter 不可用（后端未就绪或模型超时）时，
  * 用关键词规则把一句话拆成筛选条件，保证 AI 筛选面板始终可用。
@@ -30,7 +35,7 @@ export function parseFilterTextLocally(text: string, knownSubgroups: string[] = 
   const resolution = pick(RESOLUTION_PATTERNS, text)
   const language = pick(LANGUAGE_PATTERNS, text)
   const sort = pick(SORT_PATTERNS, text)
-  const subgroup = knownSubgroups.find((name) => name && text.includes(name)) ?? ''
+  const subgroup = pickSubgroup(text, knownSubgroups)
 
   const matched = [resolution, language, sort, subgroup].filter(Boolean)
   return {
@@ -42,6 +47,31 @@ export function parseFilterTextLocally(text: string, knownSubgroups: string[] = 
       ? `已从这句话里识别出 ${matched.length} 个条件：${matched.join('、')}`
       : '没能从这句话里识别出明确条件，先用关键词搜索',
   }
+}
+
+/**
+ * 认字幕组。候选列表能比对就先比对——候选名出现在原文里是硬事实，不需要推断；
+ * 比对不上再从原话本身认，「优先喵萌字幕组」里「字幕组」前面就是名字。
+ *
+ * 最后这一步是 2026-09-29 补的：以前直接 `?? ''`，一旦候选列表是空的
+ * （关键词还没搜过、或者用户说的名字这个关键词下确实没人用），用户明确说出来的
+ * 字幕组条件就被静默丢掉了，结果里混进别的字幕组而他完全看不出来。
+ */
+function pickSubgroup(text: string, knownSubgroups: string[]): string {
+  const known = knownSubgroups.find((name) => name && text.includes(name))
+  if (known) return known
+  // 候选名没有整体出现，可能是简称（「喵萌」vs「喵萌奶茶屋」），退一步用候选名的前缀找
+  for (const name of knownSubgroups) {
+    for (let len = name.length - 1; len >= 2; len--) {
+      if (text.includes(name.slice(0, len))) return name.slice(0, len)
+    }
+  }
+  const matched = SUBGROUP_PATTERN.exec(text)
+  if (matched) {
+    const name = matched[1].replace(SUBGROUP_LEAD_IN, '').trim()
+    if (name.length >= 2) return name
+  }
+  return ''
 }
 
 function pick<T>(patterns: Array<[RegExp, T]>, text: string): T | undefined {

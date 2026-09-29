@@ -71,12 +71,36 @@ export function applyFilters(list: Resource[], query: Record<string, unknown>): 
     (r) =>
       (!resolution || r.resolution === resolution) &&
       (!language || (r.language ?? '').includes(language)) &&
-      (!subgroup || r.subgroup === subgroup),
+      (!subgroup || subgroupMatches(subgroup, r.subgroup)),
   )
   if (sort === 'size') return [...out].sort((a, b) => (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0))
   if (sort === 'date')
     return [...out].sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''))
   return [...out]
+}
+
+/**
+ * 字幕组匹配：先精确，再退化为互相包含。
+ *
+ * 与后端 `ResourceService.subgroupMatches` 保持一致。演示模式在这里必须同源——
+ * 用户说「喵萌」时，演示里筛出 0 条、真后端却能筛到「喵萌奶茶屋」，
+ * 看演示的人只会以为功能坏了。
+ */
+export function subgroupMatches(filter: string, itemSubgroup?: string | null): boolean {
+  if (!filter) return true
+  if (!itemSubgroup) return false
+  const wanted = normalizeSubgroupName(filter)
+  const actual = normalizeSubgroupName(itemSubgroup)
+  if (wanted === actual) return true
+  return (
+    (wanted.length >= 2 && actual.includes(wanted)) ||
+    (actual.length >= 2 && wanted.includes(actual))
+  )
+}
+
+/** 比对前统一去掉所有空白并转小写，与后端 normalizeSubgroupName 一致 */
+function normalizeSubgroupName(value: string): string {
+  return value.replace(/\s+/g, '').toLowerCase()
 }
 
 export function demoFiles(task: DownloadTask) {

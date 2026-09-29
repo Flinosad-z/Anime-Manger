@@ -87,8 +87,8 @@ class FilterTextParserTest {
     }
 
     @Test
-    @DisplayName("归一化：编造的字幕组被丢弃，而不是留着必然筛出 0 条")
-    void normalizeDropsInventedSubgroup() {
+    @DisplayName("归一化：用户说过的字幕组不在候选里也不丢弃——丢了就等于把他的条件扔了")
+    void normalizeKeepsSubgroupMissingFromCandidates() {
         AiFilterResult raw = new AiFilterResult();
         raw.setResolution("2160p");
         raw.setSubgroup("幻月字幕组");
@@ -96,8 +96,45 @@ class FilterTextParserTest {
         AiFilterResult result = parser.normalize(raw, "要 4K 幻月字幕组的", List.of("喵萌奶茶屋", "桜都字幕组"), null);
 
         assertThat(result.getResolution()).isEqualTo("2160p");
+        // 候选里确实没有「幻月」，但这个名字是用户自己说的，条件必须带下去，
+        // 由 ResourceService 做包含匹配；真筛不到时页面会如实说明并列出真实存在的字幕组
+        assertThat(result.getSubgroup()).isEqualTo("幻月");
+    }
+
+    @Test
+    @DisplayName("归一化：模型凭空编的字幕组照旧丢弃（用户原话里没有这个名字）")
+    void normalizeDropsInventedSubgroup() {
+        AiFilterResult raw = new AiFilterResult();
+        raw.setResolution("2160p");
+        raw.setSubgroup("幻月字幕组");
+
+        AiFilterResult result = parser.normalize(raw, "要 4K 的", List.of("喵萌奶茶屋", "桜都字幕组"), null);
+
+        assertThat(result.getResolution()).isEqualTo("2160p");
         assertThat(result.getSubgroup()).isNull();
         assertThat(result.getExplain()).contains("已忽略");
+    }
+
+    @Test
+    @DisplayName("归一化：模型把字幕组留空时，自己从原话里认一个，不靠模型配合")
+    void normalizeRecoversSubgroupFromTextWhenModelLeftItBlank() {
+        AiFilterResult raw = new AiFilterResult();
+        raw.setResolution("1080p");
+        raw.setSubgroup("");
+
+        AiFilterResult result = parser.normalize(raw, "要简体 1080p，优先喵萌字幕组", List.of(), null);
+
+        // 这正是用户报的那个场景：没有候选字幕组时，模型倾向于直接留空
+        assertThat(result.getSubgroup()).isEqualTo("喵萌");
+    }
+
+    @Test
+    @DisplayName("兜底解析：候选为空时也从「XX字幕组」这种说法里认出名字")
+    void fallbackReadsSubgroupFromPhraseWithoutCandidates() {
+        AiFilterResult result = parser.fallback("优先喵萌字幕组的 1080p", List.of(), null);
+
+        assertThat(result.getResolution()).isEqualTo("1080p");
+        assertThat(result.getSubgroup()).isEqualTo("喵萌");
     }
 
     @Test
