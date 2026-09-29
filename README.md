@@ -225,7 +225,7 @@ AI 相关共 4 个端点：`POST /api/ai/chat`（SSE 流式对话）、`POST /ap
 
 ```bash
 cd backend
-mvn test        # 69 个用例，不需要 MySQL / Redis / DeepSeek，离线可跑
+mvn test        # 73 个用例，不需要 MySQL / Redis / DeepSeek，离线可跑
 ```
 
 这些测试不碰数据库，因此拿到任何一台机器上都能验证：
@@ -244,6 +244,7 @@ mvn test        # 69 个用例，不需要 MySQL / Redis / DeepSeek，离线可�
 | `QBittorrentLoginMessageTest` | 登录失败时提示的方向（地址填错时绝不能报成「账号密码不对」） |
 | `DownloadImportMessageTest` | 入库提示的方向（一集没登记时，文案不能让人以为入库成功了） |
 | `SubgroupMatchTest` | 字幕组匹配的方向（「喵萌」要能筛到「喵萌奶茶屋」，但单个字不能命中一切） |
+| `ResourceSearchSubgroupTest` | 字幕组匹配真的接在搜索链路上（把 `filter()` 改回精确相等，这个用例就会红） |
 
 前八个守的是同一类问题：**字段名对不上不会抛错**。前端按 key 取值，
 取不到就是空白、兜底文案或错误结论（比如播放器明明装好了却显示「未检测到」），
@@ -255,11 +256,17 @@ mvn test        # 69 个用例，不需要 MySQL / Redis / DeepSeek，离线可�
 `imported`（是否已入库），集数若也叫 `imported` 就成了同名不同义，所以新契约叫 `importedEpisodes`，
 测试里专门断言了 `imported` 这个键不存在。
 
-后四个守的是另一类：**结论本身就是错的**。`@Scheduled` 写错不是悄悄失效，而是启动即崩
+后五个守的是另一类：**结论本身就是错的**。`@Scheduled` 写错不是悄悄失效，而是启动即崩
 （普通单元测试不加载完整上下文，测不到）；登录报错指错方向则会让人去改根本没问题的地方；
 入库提示说谎更隐蔽 —— 任务没关联番剧时后端一集都没写，页面却报「已同步到剧集表」；
 字幕组按精确相等去筛同样会给出一个错误的结论：「这个字幕组没做这部番」，而真相只是
 用户说的是简称。它们的共同点是「构建绿、测试绿、但东西不能用」，所以各留了一个守卫。
+
+其中最后一个还多守一层。匹配规则算得对，不等于它被用上了 —— `SubgroupMatchTest` 测的是
+`subgroupMatches` 这个静态方法，而规则是埋在 `search()` 内部的一串流式调用里的，光测静态方法
+验不出它有没有被调用。`ResourceSearchSubgroupTest` 用假的 mikan 客户端把整个 `search()` 跑一遍，
+把「接没接上」也钉住。**写完可以自己验一次它守不守得住**：把 `filter()` 里那一行换回
+`subgroup.equalsIgnoreCase(item.getSubgroup())`，这个用例会红；换回去再绿，才说明它真的在看着那行代码。
 
 前端类型检查：
 
