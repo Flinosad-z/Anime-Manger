@@ -230,6 +230,16 @@ public class AnimeTools {
 
             PendingAction pending = pendingActionService.register("deleteDownload",
                     Map.of("torrentHash", torrentHash, "deleteFiles", withFiles), summary);
+            if (pending == null) {
+                // 这一轮已经不在（客户端断开、闸门被还了回去，工具调用迟到）：动作没有登记成功。
+                // 绝不能返回 awaiting_confirmation —— 那会让模型告诉用户「界面上有一张卡片」，
+                // 而卡片永远不会出现。如实说这次没安排上，让用户再说一次。
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("success", false);
+                payload.put("status", "not_registered");
+                payload.put("error", "这次没能安排删除确认，请再说一次。");
+                return toJson(payload);
+            }
 
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("success", true);

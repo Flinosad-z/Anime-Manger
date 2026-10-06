@@ -63,16 +63,22 @@ public class PendingActionService {
     }
 
     /**
-     * 登记一个待确认动作。会话取自当前轮次 —— 没有轮次在跑时登记的动作不属于任何会话，
-     * 推不出去（正常路径不会走到这里，真走到了说明闸门漏了，日志里要留证据）。
+     * 登记一个待确认动作。会话取自当前轮次。
+     *
+     * <p>没有轮次在跑时 <b>返回 {@code null}，而不是登记一个不属于任何会话的动作</b>。
+     * 孤儿动作推不出去、刷新页面的 {@code listAlive} 也查不到，会在 10 分钟后静默过期 ——
+     * 而模型拿到的若是 {@code status=awaiting_confirmation}，它就会照着系统提示词告诉用户
+     * 「界面上有一张确认卡片」，那张卡片却永远不会出现。这条路径是可到达的：客户端断开时
+     * {@code onError} 已经把闸门还了回去，而工具跑在一条与 HTTP 请求无关的响应式链上，
+     * 取消订阅后这个窗口极窄，但并非为零。所以宁可让调用方拿到 null 去如实回话，也不造孤儿。</p>
      */
     public PendingAction register(String action, Map<String, Object> params, String summary) {
         long now = System.currentTimeMillis();
         purgeExpired(now);
         String conversationId = currentConversation.get();
         if (conversationId == null) {
-            log.warn("没有进行中的对话轮次，待确认动作将不属于任何会话：{}", action);
-            conversationId = "";
+            log.warn("没有进行中的对话轮次，拒绝登记待确认动作（不属于任何会话）：{}", action);
+            return null;
         }
         PendingAction pending = new PendingAction(
                 UUID.randomUUID().toString(), conversationId, action,

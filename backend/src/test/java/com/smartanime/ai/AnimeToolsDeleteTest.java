@@ -144,4 +144,25 @@ class AnimeToolsDeleteTest {
         assertThat(json).contains("\"success\":false");
         assertThat(pendingActionService.listAlive("conv-1")).isEmpty();
     }
+
+    @Test
+    @DisplayName("这一轮已不在（闸门被还回去）时不能返回 awaiting_confirmation：不能说有卡片而卡片不存在")
+    void doesNotClaimCardWhenRegistrationFails() {
+        DownloadTaskDTO task = new DownloadTaskDTO();
+        task.setTorrentHash(HASH);
+        task.setName("某某合集");
+        task.setSizeBytes(1024L);
+        when(downloadService.detail(HASH)).thenReturn(task);
+
+        // 刻意不开轮次：模拟客户端断开后闸门已还回去、工具调用迟到才到达 register。
+        // 这条路上动作根本登记不进去，工具就绝不能告诉模型「等用户去点卡片」。
+        String json = tools.deleteDownload(HASH, true);
+
+        assertThat(json).doesNotContain("awaiting_confirmation");
+        assertThat(field(json, "status")).isNotEqualTo("awaiting_confirmation");
+        assertThat(json).contains("\"success\":false");
+        // 什么也没留下：既不是孤儿动作，也没串进任何会话
+        assertThat(pendingActionService.listAlive("conv-1")).isEmpty();
+        assertThat(pendingActionService.listAlive("")).isEmpty();
+    }
 }

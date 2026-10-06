@@ -23,11 +23,13 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.Disposable;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -168,15 +170,10 @@ public class AiAssistantService {
             return emitter;
         }
 
-        emitter.onTimeout(() -> {
-            pendingActionService.endTurn(conversationId);
-            emitter.complete();
-        });
-        emitter.onError(e -> {
-            // 客户端断开也会走到这里，轮次必须还回去，否则这条闸门就永久锁死了
-            pendingActionService.endTurn(conversationId);
-            log.debug("SSE 连接异常：{}", e.getMessage());
-        });
+        // 回调要在 subscribe 之前注册，但拿到的 Disposable 只有 subscribe 之后才有，
+        // 所以先备一个引用，两边共享（见 registerAbortHandlers）。
+        AtomicReference<Disposable> subscription = new AtomicReference<>();
+        registerAbortHandlers(emitter, conversationId, subscription);
 
         // 先把会话 ID 告诉前端，否则新建会话时前端无从得知该复用哪个 ID
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -185,7 +182,7 @@ public class AiAssistantService {
         send(emitter, meta);
 
         try {
-            chatClient.prompt()
+            Disposable disposable = chatClient.prompt()
                     .advisors(spec -> spec.param(ChatMemory.CONVERSATION_ID, conversationId))
                     .user(request.getMessage())
                     .stream()
@@ -201,6 +198,7 @@ public class AiAssistantService {
                                 finishTurn(emitter, conversationId);
                             },
                             () -> finishTurn(emitter, conversationId));
+            subscription.set(disposable);
         } catch (Exception e) {
             log.warn("发起 AI 对话失败：{}", e.getMessage());
             Map<String, Object> event = new LinkedHashMap<>();
@@ -210,6 +208,55 @@ public class AiAssistantService {
             finishTurn(emitter, conversationId);
         }
         return emitter;
+    }
+
+    /**
+     * 注册这一轮被中断时的收尾：SSE 超时、以及客户端断开（用户切走页面 / 关掉标签页）。
+     *
+     * <p>两个回调都必须做同一件关键的事：<b>取消后台那条响应式流</b>。闸门在这里就还回去了，
+     * 而工具跑在 Spring AI 自己的工具执行循环里、并不在这条 HTTP 请求线程上 —— 不取消的话它
+     * 照常跑完，随时可能 {@code register}。那一刻 {@code currentConversation} 要么已经是空的
+     * （动作登记成不属于任何会话的孤儿：推不出去、刷新页面的 {@code listAlive} 也查不到，
+     * 10 分钟后静默过期，而模型很可能刚告诉用户「界面上有一张卡片」），要么已被另一轮对话占用
+     * （动作串到别人的会话里，删除卡推到根本没求它的那个页面）—— 正是单轮次闸门要防的串台。
+     * 取消订阅把这两条路一起掐断。</p>
+     *
+     * <p>顺序是「先取消、再还闸门」：这样即便有工具调用正跑在半路上、来不及被取消，它读到的
+     * 也仍是本轮的 conversationId，动作至少登记在正确的会话下；{@code register} 那头对
+     * 「闸门已还回去」的情况还会再兜一次底。</p>
+     *
+     * <p>做成独立方法、用一个 {@link AtomicReference} 传订阅，是为了能在没有真连接、没有真模型
+     * 的情况下从外部驱动这两个回调并断言「确实 dispose 了」—— 与 {@code emitPendingConfirmations}
+     * 接受 {@code Consumer} 是同一个思路。</p>
+     */
+    void registerAbortHandlers(SseEmitter emitter, String conversationId,
+                               AtomicReference<Disposable> subscription) {
+        emitter.onTimeout(() -> {
+            disposeQuietly(subscription.get());
+            pendingActionService.endTurn(conversationId);
+            emitter.complete();
+        });
+        emitter.onError(e -> {
+            // 客户端断开也会走到这里：先把流取消，再把轮次还回去，否则这条闸门就永久锁死了
+            disposeQuietly(subscription.get());
+            pendingActionService.endTurn(conversationId);
+            log.debug("SSE 连接异常：{}", e.getMessage());
+        });
+    }
+
+    /**
+     * 取消订阅「尽力而为」：即便 {@code dispose()} 抛了异常，也必须让随后的 {@code endTurn} 照常
+     * 执行 —— 否则闸门会卡死，之后谁都开不了新的一轮。
+     */
+    private static void disposeQuietly(Disposable disposable) {
+        if (disposable == null) {
+            return;
+        }
+        try {
+            disposable.dispose();
+        } catch (RuntimeException e) {
+            log.debug("取消 AI 响应式流时出错：{}", e.getMessage());
+        }
     }
 
     /**

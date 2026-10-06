@@ -128,11 +128,15 @@ class PendingActionServiceTest {
     }
 
     @Test
-    @DisplayName("没有轮次在跑时登记的动作不属于任何会话，推不出去")
-    void registerWithoutTurnIsOrphaned() {
+    @DisplayName("没有轮次在跑时拒绝登记：不能造一个推不出去的孤儿动作")
+    void registerWithoutTurnReturnsNothing() {
+        // 客户端断开后闸门被还回去、工具调用迟到，就会走到这里。
+        // 登记一个 conversationId="" 的孤儿动作等于让模型对用户谎称「界面上有一张卡片」，
+        // 所以这里必须什么都登记不了，由调用方去如实回话。
         PendingAction orphan = service.register("deleteDownload", Map.of("torrentHash", "abc"), "…");
 
-        assertThat(orphan.conversationId()).isEmpty();
+        assertThat(orphan).isNull();
         assertThat(service.takeUnannounced(CONV)).isEmpty();
+        assertThat(service.listAlive("")).isEmpty();
     }
 }
