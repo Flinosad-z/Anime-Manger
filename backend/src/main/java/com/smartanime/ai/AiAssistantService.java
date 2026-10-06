@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * AI 助手：把 ChatClient + 工具 + 会话记忆组装起来，并以 SSE 流式推给前端。
@@ -46,6 +47,7 @@ public class AiAssistantService {
     private static final String SYSTEM_PROMPT = """
             你是「智能番剧库」的助手，帮用户管理本地番剧资源。用户的工作流是：
             在蜜柑计划(mikan)找资源 → qBittorrent 下载 → PotPlayer 播放。
+            下载完的文件要归到一部番剧下才会进番剧库；没归属的任务在下载页显示为「未归类」。
 
             你可以调用以下工具：
             - searchResources：搜索番剧资源，返回 infoHash 等候选列表
@@ -53,6 +55,11 @@ public class AiAssistantService {
             - listLibrary：查看用户的番剧库
             - playEpisode：用 PotPlayer 播放某部番剧的某一集
             - getDownloadStatus：查看下载进度
+            - listUnclassifiedDownloads：列出「下完了但还没归到任何番剧」的任务
+            - createAnime：新建番剧（会先查重）
+            - classifyDownload：把一个下载任务归到某部番剧下并入库
+            - syncDownload：手动把任务同步入库
+            - deleteDownload：删除下载任务。**它不会真的删**，见下面第 8 条
 
             工作原则：
             1. 用户说「下某一集」时，先用 searchResources 找到对应资源，确认集数与字幕组，
@@ -61,7 +68,20 @@ public class AiAssistantService {
             3. 搜索结果较多时，用一句话概括有哪些字幕组和版本，然后给出你的推荐，
                而不是把全部结果罗列出来。
             4. 番剧库里的「已看集数/总集数」用于回答「我看到第几集了」这类问题。
-            5. 回答用中文，简洁直接，不要输出 Markdown 表格。
+            5. 用户说「把没归类的合集归一下」时：先 listUnclassifiedDownloads 拿到 torrentHash
+               和种子名；再从种子名判断这是哪部番剧；先 listLibrary 看库里有没有 ——
+               有就直接 classifyDownload，没有才 createAnime（名字从种子名里取，去掉字幕组、
+               分辨率、集数区间、语言、编码等噪声），拿到 animeId 后再 classifyDownload。
+               一次处理一个，每个都报清楚结果。
+            6. 入库结果一律照工具返回的 message 说。它是后台实际发生的事，可能包含
+               「没关联番剧」「任务还没下完」这类**没做成**的结论；
+               不要自己编「已登记 N 集」，也不要把跳过说成成功。
+            7. createAnime 返回 duplicated=true 说明库里已经有这部番，直接用它去归类，
+               不要再建一部同名的。
+            8. deleteDownload 返回 status=awaiting_confirmation 时，**删除还没有发生**：
+               必须告诉用户「我没有直接删，界面上有一张确认卡片，你点一下才会删」，
+               绝对不能说「已删除」「已经删掉了」。用户点完之后结果会出现在对话里。
+            9. 回答用中文，简洁直接，不要输出 Markdown 表格。
             """;
 
     /** 只做「一句话 → 筛选条件」的转换，所以不带工具、不挂会话记忆，也不流式输出 */
@@ -92,6 +112,7 @@ public class AiAssistantService {
     private final AnimeTools animeTools;
     private final ObjectMapper objectMapper;
     private final FilterTextParser filterTextParser;
+    private final PendingActionService pendingActionService;
 
     private ChatClient chatClient;
     private ChatClient filterChatClient;
@@ -126,8 +147,30 @@ public class AiAssistantService {
                 : request.getConversationId().trim();
 
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
-        emitter.onTimeout(emitter::complete);
-        emitter.onError(e -> log.debug("SSE 连接异常：{}", e.getMessage()));
+
+        // 同一时刻只放一轮对话进来。这条闸门是为「待确认动作属于哪个会话」服务的：
+        // 工具拿不到 HTTP 上下文，只能读 AiAssistantService 写下的当前会话，
+        // 两轮并行时后一轮的确认会被推给前一轮的页面。拒绝是看得见的，串台是悄悄发生的。
+        if (!pendingActionService.beginTurn(conversationId)) {
+            log.warn("上一轮对话还没结束，拒绝新的对话请求：{}", conversationId);
+            Map<String, Object> busy = new LinkedHashMap<>();
+            busy.put("type", "error");
+            busy.put("message", "上一个对话还在进行，请等它结束后再说。");
+            send(emitter, busy);
+            send(emitter, Map.of("type", "done"));
+            emitter.complete();
+            return emitter;
+        }
+
+        emitter.onTimeout(() -> {
+            pendingActionService.endTurn();
+            emitter.complete();
+        });
+        emitter.onError(e -> {
+            // 客户端断开也会走到这里，轮次必须还回去，否则这条闸门就永久锁死了
+            pendingActionService.endTurn();
+            log.debug("SSE 连接异常：{}", e.getMessage());
+        });
 
         // 先把会话 ID 告诉前端，否则新建会话时前端无从得知该复用哪个 ID
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -149,23 +192,47 @@ public class AiAssistantService {
                                 event.put("type", "error");
                                 event.put("message", friendlyError(error));
                                 send(emitter, event);
-                                send(emitter, Map.of("type", "done"));
-                                emitter.complete();
+                                finishTurn(emitter, conversationId);
                             },
-                            () -> {
-                                send(emitter, Map.of("type", "done"));
-                                emitter.complete();
-                            });
+                            () -> finishTurn(emitter, conversationId));
         } catch (Exception e) {
             log.warn("发起 AI 对话失败：{}", e.getMessage());
             Map<String, Object> event = new LinkedHashMap<>();
             event.put("type", "error");
             event.put("message", friendlyError(e));
             send(emitter, event);
-            send(emitter, Map.of("type", "done"));
-            emitter.complete();
+            finishTurn(emitter, conversationId);
         }
         return emitter;
+    }
+
+    /**
+     * 收尾：把这一轮登记、还没推过的待确认动作推给前端，再还回轮次、推 done。
+     *
+     * <p>顺序不能反：「还回轮次」之后另一轮就可以登记动作了，那时再推会把别人的推到这里。</p>
+     */
+    private void finishTurn(SseEmitter emitter, String conversationId) {
+        emitPendingConfirmations(conversationId, event -> send(emitter, event));
+        pendingActionService.endTurn();
+        send(emitter, Map.of("type", "done"));
+        emitter.complete();
+    }
+
+    /**
+     * 把这一轮新登记的待确认动作交给汇聚点。
+     *
+     * <p>做成接受 {@code Consumer} 而不是直接收 emitter，是为了能在没有 HTTP、没有 Spring
+     * 的情况下断言「到底推出了什么」—— 见 AiAssistantConfirmEventTest。</p>
+     */
+    void emitPendingConfirmations(String conversationId, Consumer<Map<String, Object>> sink) {
+        for (PendingAction pending : pendingActionService.takeUnannounced(conversationId)) {
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("type", "confirm");
+            event.put("id", pending.id());
+            event.put("action", pending.action());
+            event.put("summary", pending.summary());
+            sink.accept(event);
+        }
     }
 
     /** 处理一个流式分片：先推工具调用事件，再推正文增量 */
