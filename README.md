@@ -111,6 +111,8 @@ spring:
     openai:
       api-key: sk-你的DeepSeek密钥      # https://platform.deepseek.com 申请
 app:
+  mikan:
+    proxy: ""                          # 用 Clash 访问 mikan 时必须填，如 http://127.0.0.1:7890
   qbittorrent:
     url: http://127.0.0.1:8081         # 不能用 8080，那是后端自己的端口，见下方「会踩的坑」
     username: admin
@@ -162,6 +164,11 @@ npm run dev
 | AI 助手 | `/chat` | 流式对话，工具调用可视化 |
 | 设置 | `/settings` | 各依赖连接状态与配置回显（密钥打码） |
 
+侧栏「下载管理」的角标和下载页的进度是同一份数据。它**不会**在后台一直轮询：应用启动时只查一次
+（把角标填上），之后只有「你正开着下载页」或者「确实有任务在下载」时才每 3 秒刷新一次，
+全部下完自动停。空闲时后端一条查询都收不到 —— 毕竟那个接口每次都要全表查一遍任务表、
+再问一遍 qBittorrent，让它在你没看的时候每隔 3 秒跑一趟，纯属白烧。
+
 ## 外部系统对接：几个会踩的坑
 
 完整版见 [`docs/01-技术规格.md`](docs/01-技术规格.md) 第 5 节，这里只挑最容易卡住的：
@@ -187,8 +194,60 @@ npm run dev
 所以 `app.qbittorrent.url` 必须和你浏览器里访问 WebUI 的地址完全一致，包括端口。
 另外登录失败也返回 HTTP 200，只能看响应体是 `Ok.` 还是 `Fails.`。
 
+**qBittorrent 删不掉也不报错。** 它对不认识的 hash 是**直接忽略并返回 200**，所以「删掉了」和
+「它压根没动」在返回码上完全一样。下载页的删除因此不看那个返回码，而是删完回查一次、
+确认任务真的从 qBittorrent 消失了才算成功；确认不了就如实报失败并保留这条记录，让你能重试。
+qBittorrent 长期连不上时（卸载了、换机器了），删除会一直失败、记录会一直挂在页面上，
+所以确认弹窗里还有一个弱化的「只从列表移除」：它只清掉这里的记录，**不碰 qBittorrent**，
+磁盘上的文件也原样保留。它和「删除」是两个分开的端点，不会被当作删除失败时的自动降级。
+
+**qBittorrent 的删除参数必须放在请求体里，不能拼在 URL 后面。** WebUI 文档说「GET、POST 都行」
+是真的，但它只在 GET/HEAD 时读 URL 上的参数，**POST 只读请求体** —— 参数拼在 URL 上会被整个忽略，
+回你一句 `HTTP 400 Missing required parameters: hashes, deleteFiles`。这条在 2026-10-04 真踩了一次：
+页面报「删除失败，qBittorrent 返回 HTTP 400」，任务却好端端地还在。现在删除走
+POST + `application/x-www-form-urlencoded` 请求体，`deleteFiles` 即使传 `false` 也显式发出去
+（它是必填项，少发一样 400）。顺带把 qBittorrent 返回的响应体也带进了错误信息里 ——
+那句 400 的原文其实早就把缺了什么说清楚了，是旧代码把它丢掉，才让排查绕了远路。
+
 **mikan 主站被墙。** `mikanani.me` 在部分地区不通，代码会自动降级到 `mikanime.tv`（可在配置里改）。
 两个域名的 RSS 命名空间 URI 不同，所以解析按元素名匹配、不按命名空间。
+
+**mikan 的域名可能被 DNS 污染，而且表现为「证书错误」，不是「连不上」。** 有的网络会把
+`mikanime.tv` 解析到一批与该站无关的 IP，其中一个出示的是自签名证书（SAN 只有
+`localhost` / `127.0.0.1`），请求它会被 302 到别的站点去。这时后端报的是 TLS 握手失败
+（`PKIX path building failed`），**这跟 mikan 没有关系**：同一个域名改用加密 DNS（DoH）
+去问，拿到的才是 Cloudflare 的真实地址，直连过去是 200 和完整的 RSS。浏览器多半开着
+「安全 DNS」，绕过了被污染的解析器，所以会出现「浏览器能打开、程序就是不行」这种反差。
+
+自己确认一下：`nslookup mikanime.tv` 和 `nslookup mikanime.tv 223.5.5.5` 两次结果不一致，
+就说明本机 DNS 被污染了。对策是给系统开启「安全 DNS / DoH」，或者让后端自己走代理（见下一条）。
+**千万不要用关闭证书校验来绕** —— 那样确实不报错了，但中间人劫持会变成静默生效，
+你根本不知道拿到手的还是不是 mikan 的数据。
+
+**「浏览器能打开 mikan、后端却说连不上」——多半是 Clash 的系统代理没被 Java 用上。**
+开着 Clash for Windows 的「系统代理」时，**浏览器会走它，Java 默认不走**。于是浏览器一路畅通，
+后端却直连、走本机那台被污染的解析器，拿到一批与该站无关的 IP，表现成 TLS 握手失败或连接超时。
+这跟代码没关系，也**没法用浏览器验证**：浏览器能打开完全推不出后端也能。
+
+对策是在 `application-local.yml` 里给 mikan 填上代理地址：
+
+```yaml
+app:
+  mikan:
+    proxy: http://127.0.0.1:7890   # Clash 的 mixed 端口；留空则直连
+```
+
+7890 是 Clash for Windows 的 mixed 端口（同端口同时支持 HTTP 和 SOCKS）。本项目一律按
+**HTTP 代理**使用，所以若你只开了 SOCKS 端口，请改填 mixed 端口。**只写 `127.0.0.1`
+不写端口时按 7890 补全**；代理值写坏了不会让应用起不来，只会记一条 WARN 并退回直连 ——
+配置错误不该表现为「连门都打不开」。
+
+走代理还有一层好处：DNS 不再由本机解析。发给代理的是域名本身（`CONNECT mikanime.tv:443`），
+解析发生在代理那一端，被污染的解析器根本不参与。`app.bangumi.proxy` 用同一份规则和同一段代码，
+两边行为一致。
+
+改完重启后端，启动日志里会出现 `HttpClients : mikan 走代理：127.0.0.1:7890` ——
+看到这一行才说明配置真的生效了。
 
 **Bangumi 连不上。** `api.bgm.tv` 和封面 CDN 都是海外服务，国内直连会超时。
 它被设计成**可选且允许失败**：调用失败只记日志，自动降级用 mikan 自带元数据，不影响下载与播放。
@@ -225,7 +284,7 @@ AI 相关共 4 个端点：`POST /api/ai/chat`（SSE 流式对话）、`POST /ap
 
 ```bash
 cd backend
-mvn test        # 73 个用例，不需要 MySQL / Redis / DeepSeek，离线可跑
+mvn test        # 110 个用例，不需要 MySQL / Redis / DeepSeek，离线可跑
 ```
 
 这些测试不碰数据库，因此拿到任何一台机器上都能验证：
@@ -236,19 +295,29 @@ mvn test        # 73 个用例，不需要 MySQL / Redis / DeepSeek，离线可�
 | `AiControllerFilterTest` | `POST /api/ai/filter` 的路径与响应字段名（前端按 key 取值） |
 | `FilterTextParserTest` | AI 不可用时的规则兜底与结果归一化（包括不丢掉用户说出口的字幕组） |
 | `SystemConfigDTOTest` | `/api/system/config` 的分组结构与 kebab-case 键名 |
+| `SystemConfigEchoTest` | 回显的值真的从配置里读出来了（少写一行 `setProxy`，那一格就永远空白） |
 | `HealthDTOTest` | `/api/system/health` 的 `items` 形状与 `state` 语义 |
 | `SubscriptionDTOTest` | `/api/subscriptions` 的 `animeTitle` / `subgroupName` 等显示字段 |
 | `PlayStatusDTOTest` | `/api/play/status` 用 `available` 而不是 `success` |
 | `ImportResultDTOTest` | sync / classify 的返回字段名与类型（尤其不能把集数叫成 `imported`） |
 | `ScheduledAnnotationTest` | 全部 `@Scheduled` 的合法性（cron 不能配 `initialDelay`，否则应用直接起不来） |
+| `BeanConstructorWiringTest` | 每个 bean 都有 Spring 挑得出来的构造函数（多个构造函数又没标 `@Autowired`，应用同样起不来） |
 | `QBittorrentLoginMessageTest` | 登录失败时提示的方向（地址填错时绝不能报成「账号密码不对」） |
+| `QBittorrentDeleteRequestTest` | 删除的参数真的发在了请求体里（拼在 URL 上 qBittorrent 会看不见，只回一个 HTTP 400） |
 | `DownloadImportMessageTest` | 入库提示的方向（一集没登记时，文案不能让人以为入库成功了） |
 | `SubgroupMatchTest` | 字幕组匹配的方向（「喵萌」要能筛到「喵萌奶茶屋」，但单个字不能命中一切） |
 | `ResourceSearchSubgroupTest` | 字幕组匹配真的接在搜索链路上（把 `filter()` 改回精确相等，这个用例就会红） |
+| `DownloadDeleteTest` | 删除的结论方向（qBittorrent 没删成功时，绝不能报成「已删除」） |
+| `MikanCertFailureMessageTest` | 证书失败时的提示方向（是 DNS 被污染/中间人，不是「mikan 请求异常」） |
+| `HttpClientsTest` | 代理真的接进 Mikan / Bangumi 了，以及缺端口按 7890、写错退回直连（不是只写了个没人调的解析函数） |
 
-前八个守的是同一类问题：**字段名对不上不会抛错**。前端按 key 取值，
+前九个守的是同一类问题：**接口 200，前端拿到的却是空白**。前端按 key 取值，
 取不到就是空白、兜底文案或错误结论（比如播放器明明装好了却显示「未检测到」），
-接口 200、日志干净、页面看起来也正常 —— 只有测试能把它们拦下来。
+日志干净、页面看起来也正常 —— 只有测试能把它们拦下来。
+
+两条路都会走到这个结果。多数是**键名对不上**；`SystemConfigEchoTest` 是另一种：
+键名全对，后端却压根没把值填进去（`SystemService` 里漏写一行 `mikan.setProxy`），
+于是设置页上那一格永远是空的 —— 而那一格恰好就是「代理配上了没有」唯一的可视化确认。
 
 `ImportResultDTOTest` 是这个坑最新的一例，也最典型：`api/download.ts` 曾声明 sync 返回
 `{ imported: number; message: string }`，而后端返回的是整个任务对象 —— 因为这份类型是照着
@@ -256,17 +325,58 @@ mvn test        # 73 个用例，不需要 MySQL / Redis / DeepSeek，离线可�
 `imported`（是否已入库），集数若也叫 `imported` 就成了同名不同义，所以新契约叫 `importedEpisodes`，
 测试里专门断言了 `imported` 这个键不存在。
 
-后五个守的是另一类：**结论本身就是错的**。`@Scheduled` 写错不是悄悄失效，而是启动即崩
-（普通单元测试不加载完整上下文，测不到）；登录报错指错方向则会让人去改根本没问题的地方；
+后十个守的是另一类：**结论本身就是错的**。`@Scheduled` 写错不是悄悄失效，而是启动即崩
+（普通单元测试不加载完整上下文，测不到）；`BeanConstructorWiringTest` 守的是同一件事的另一面 ——
+给一个 bean 多加一个构造函数、却没标 `@Autowired`，Spring 就会转去找无参构造函数、
+报 `No default constructor found` 并中止启动，而编译、测试、类型检查全是绿的
+（`MikanClient` 加「给测试注入假 HttpClient」的构造函数时真踩了一次）；
+登录报错指错方向则会让人去改根本没问题的地方；
 入库提示说谎更隐蔽 —— 任务没关联番剧时后端一集都没写，页面却报「已同步到剧集表」；
 字幕组按精确相等去筛同样会给出一个错误的结论：「这个字幕组没做这部番」，而真相只是
-用户说的是简称。它们的共同点是「构建绿、测试绿、但东西不能用」，所以各留了一个守卫。
+用户说的是简称。删除这一条最典型：qBittorrent 遇到不认识的 hash 会**直接忽略并返回 200**，
+于是「接口说删了」和「它压根没动」在返回码上长得一模一样，后端把异常一吞就报成了成功，
+用户看到的是任务从页面上消失、qBittorrent 里却好端端地还在。
+`QBittorrentDeleteRequestTest` 守的是同一个接口的另一半：删除请求把参数发错了地方 ——
+拼在 URL 上，而 qBittorrent 对 POST 只读请求体，于是它一个参数都没收到、回一句 HTTP 400。
+请求本身构造得完全正确、编译测试全绿，只是东西没送到。
+mikan 那条则是把本机的网络问题说成了「mikan 请求异常」，让人去查一个根本没坏的东西。
+代理那一项最安静：配置写了、解析函数也真读了它，可只要接线漏一步（客户端构造时压根没把代理
+传进去），后端照常启动、照常直连，日志干净得像什么都没发生。
+它们的共同点是「构建绿、测试绿、但东西不能用」，所以各留了一个守卫。
 
-其中最后一个还多守一层。匹配规则算得对，不等于它被用上了 —— `SubgroupMatchTest` 测的是
-`subgroupMatches` 这个静态方法，而规则是埋在 `search()` 内部的一串流式调用里的，光测静态方法
+其中 `ResourceSearchSubgroupTest` 还多守一层。匹配规则算得对，不等于它被用上了 —— `SubgroupMatchTest`
+测的是 `subgroupMatches` 这个静态方法，而规则是埋在 `search()` 内部的一串流式调用里的，光测静态方法
 验不出它有没有被调用。`ResourceSearchSubgroupTest` 用假的 mikan 客户端把整个 `search()` 跑一遍，
 把「接没接上」也钉住。**写完可以自己验一次它守不守得住**：把 `filter()` 里那一行换回
 `subgroup.equalsIgnoreCase(item.getSubgroup())`，这个用例会红；换回去再绿，才说明它真的在看着那行代码。
+`MikanCertFailureMessageTest` 也用同样的办法，给 `MikanClient` 塞一个假的 `HttpClient` 让它抛证书错误，
+把「提示有没有真的经过搜索链路传出去」钉住。
+`BeanConstructorWiringTest` 同样验过一次：把 `MikanClient` 构造函数上的 `@Autowired` 去掉，
+它会立刻红，并指名道姓说出是哪个类、有几个构造函数。
+`HttpClientsTest` 也逐条验过：让 `MikanClient` 假装读了代理却传空串，
+`mikanClientActuallyUsesTheProxy` 单独变红；把默认端口 7890 改成 8080，
+`portLessProxyFallsBackToTheClashDefault` 单独变红；两次都只杀掉对应的那一条，改回来即恢复。
+`SystemConfigEchoTest` 同样验过：删掉 `SystemService` 里那行 `mikan.setProxy`，它立刻红。
+`QBittorrentDeleteRequestTest` 是先跑红再修的：旧代码（参数拼在 URL 上）下先写的 7 条里红了 5 条，
+改完才全绿。三处改动又各单独验了一次 —— 把 `ensureSuccess` 里接响应体的那截去掉，
+只有 `failureMessageCarriesTheResponseBody` 红；把「带 body 却没声明 Content-Type 就早失败」
+那段判断拿掉，只有 `bodyWithoutContentTypeFailsFast` 红；两次都只杀掉对应的那一条。
+
+这个假 qBittorrent 是照**真实规则**造的，不是照我以为的样子：`GET`/`HEAD` 只认 URL 上的参数，
+其余方法只认请求体，而请求体还得声明 `form-urlencoded`。正因为它会像真货那样把 URL 上的参数
+视而不见，旧代码打上去才会复现出那个 400 —— 桩子若偷懒把两处合并着读，这个 bug 就永远测不出来。
+
+守着同一批代码的测试自己也可能在说谎。写 `DownloadDeleteTest` 时踩到两个坑，都记在那个类的注释里：
+`BaseMapper` 有两个 `deleteById` 重载，而 `any()` 是泛型的，`verify(mapper, never()).deleteById(any())`
+会静默选中实体那个重载 —— 检查的是一个根本不会被调用的方法，**永远不会失败**；
+另外把「剧集标 MISSING」的桩数据打成空列表时，`verify(episodes, never()).updateRaw(...)` 遍历空集合
+自然也什么都不会调，同样永远不响。
+**这两个都是靠变异验证才发现的**：把被守的代码改回错误写法，看测试到底有没有变红。不会红的测试等于没有。
+
+还有一类更隐蔽的：**断言写得太宽，连错误答案一起放过**。`MikanCertFailureMessageTest` 里除了
+「证书失败要说成 DNS 污染」，还专门有一条反向用例，守「普通超时**不能**也说成 DNS 污染」——
+主域名被墙导致的超时是这个项目里早已处理的常态，把它的提示也改成「DNS 被污染」，
+只是换个方向说假话而已。写这条的时候验证过：把所有失败都套上证书那套说辞，它确实会红。
 
 前端类型检查：
 
@@ -274,6 +384,33 @@ mvn test        # 73 个用例，不需要 MySQL / Redis / DeepSeek，离线可�
 cd frontend
 npm run typecheck
 ```
+
+前端还有一条行为守卫，守的是「**AI 的回复会边流边显示在界面上**」：
+
+```bash
+cd frontend
+npm run test:frontend
+```
+
+它需要这件事被守住，是因为出问题的样子太有欺骗性：接口 200、后端日志干净、store 里回复和
+工具步骤一条不差，**界面上却一直空白**，手动刷新整页才看得到。`vue-tsc` 对此完全无感 ——
+类型全对，界面全空。原因是 `stores/chat.ts` 把回复对象以**裸对象**的形式 push 进
+`ref([])` 数组后，又一直直接改这个裸对象：模板读到的是响应式代理，改的是原始对象，
+绕过了 `set` 拦截器，Vue 一次更新通知都收不到。（刷新之所以「有效」，是因为加载历史走的是
+`messages.value = [...]` 整个数组替换，会重新挂载。）
+
+`scripts/check-chat-streaming.mjs` 用 esbuild 打包**仓库里那份真的 store**、只把网络那层
+换成按剧本喂事件的假实现，再用 Vue 的 `createRenderer` 渲染一遍，断言：中途出现过
+「只有第一段增量」的样子（证明是逐段渲染而不是最后一次性补上）、一轮结束后界面上的文字
+就是完整回复、工具步骤从「进行中」翻到「完成」且**文案跟着翻**（不能做完了还一直写着
+「正在搜索 mikan 资源」）、结束后光标落下、出错时错误文案会显示出来。
+**这个守卫是变异验过的**：把它改回裸对象，7 条断言全红，失败详情打出来的正是用户看到的
+那个现象（助手那条永远停在「等待」占位上）。
+
+> 它只用到 `node_modules` 里的 esbuild（vite 的依赖，装过就有）。如果你的 `node_modules`
+> 是在另一个平台上装的（比如在 Linux 上跑 Windows 装的包），原生二进制换平台跑不了，
+> 用 `ESBUILD_MODULE=/path/to/该平台的/esbuild/lib/main.js` 指一份本平台的即可。
+> 在 Windows 上直接跑不用管这个变量。
 
 ## AI 出错时会怎样
 
