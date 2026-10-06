@@ -145,7 +145,7 @@ export const resourceRoutes: DemoRoute[] = [
    而真后端从来没这么答过。演示数据可以更漂亮，但不能比真后端更乐观。
    ============================================================ */
 
-function demoImportResult(task: DownloadTask): ImportResult {
+export function demoImportResult(task: DownloadTask): ImportResult {
   const anime = demoState.animes.find((a) => a.id === task.animeId)
   if (!anime) {
     return {

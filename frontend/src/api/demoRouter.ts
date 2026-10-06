@@ -3,6 +3,7 @@ import type { Ctx } from './demoHelpers'
 import { libraryRoutes } from './demoRoutesLibrary'
 import { resourceRoutes } from './demoRoutesResource'
 import { systemRoutes } from './demoRoutesSystem'
+import { aiRoutes } from './demoRoutesAi'
 
 /* ============================================================
    演示请求路由：按 method + path 匹配，返回统一信封
@@ -16,7 +17,7 @@ export interface DemoRequest {
   data?: unknown
 }
 
-const routes = [...libraryRoutes, ...resourceRoutes, ...systemRoutes]
+const routes = [...libraryRoutes, ...resourceRoutes, ...systemRoutes, ...aiRoutes]
 
 export async function matchDemoRoute(req: DemoRequest): Promise<unknown> {
   await demoDelay(180)
