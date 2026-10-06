@@ -147,6 +147,12 @@ public class PendingActionService {
     }
 
     private void purgeExpired(long now) {
-        actions.values().removeIf(pending -> pending.expiresAt() < now);
+        actions.values().removeIf(pending -> {
+            if (pending.expiresAt() < now) {
+                announced.remove(pending.id());
+                return true;
+            }
+            return false;
+        });
     }
 }
