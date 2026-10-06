@@ -46,11 +46,21 @@ public class AnimeTools {
     /** 单次下载状态回传给模型的最大条数 */
     private static final int DOWNLOAD_RESULT_LIMIT = 20;
 
+    /** 单次列出的「未归类」任务上限，理由同 SEARCH_RESULT_LIMIT：别把窗口顶满 */
+    private static final int UNCLASSIFIED_LIMIT = 20;
+
+    /** 查重时翻多少部番剧去找同名。够本机单人使用；真正的判据应该是表上的唯一索引，那要改库 */
+    private static final int SAME_NAME_SCAN_LIMIT = 200;
+
+    /** 工具返回这个状态，表示「动作已登记、等用户在界面上确认」，不是做完了 */
+    public static final String AWAITING_CONFIRMATION = "awaiting_confirmation";
+
     private final ResourceService resourceService;
     private final DownloadService downloadService;
     private final AnimeService animeService;
     private final PlayService playService;
     private final ObjectMapper objectMapper;
+    private final PendingActionService pendingActionService;
 
     @Tool(name = "searchResources",
             description = "在蜜柑计划(mikan)搜索番剧资源。返回候选资源的 infoHash、标题、字幕组、集数、"
@@ -189,6 +199,42 @@ public class AnimeTools {
             return toJson(payload);
         } catch (Exception e) {
             return error("查询下载状态失败", e);
+        }
+    }
+
+    @Tool(name = "deleteDownload",
+            description = "删除一个下载任务。**本工具不会真的删除**：它只登记一个待确认动作，"
+                    + "返回 status=awaiting_confirmation，用户需要在界面上的确认卡片里点一下才会执行。"
+                    + "拿到这个返回值时必须告诉用户「我没有直接删，界面上有一个确认按钮」，"
+                    + "绝对不能说已经删除。")
+    public String deleteDownload(
+            @ToolParam(description = "下载任务的 torrentHash，来自 listUnclassifiedDownloads "
+                    + "或 getDownloadStatus 的结果") String torrentHash,
+            @ToolParam(description = "是否同时删除磁盘上已下载的文件。默认 false；"
+                    + "只有用户明确说「连文件一起删」才传 true", required = false) Boolean deleteFiles) {
+        try {
+            boolean withFiles = Boolean.TRUE.equals(deleteFiles);
+            // 先确认目标真的在。校验不通过就直接报错，不登记动作 ——
+            // 否则用户会看到一张「删除一个不存在的任务」的卡片
+            DownloadTaskDTO task = downloadService.detail(torrentHash);
+            String size = com.smartanime.client.MikanTitleParser.formatSize(task.getSizeBytes());
+            String summary = withFiles
+                    ? "删除下载任务《" + task.getName() + "》，并删除磁盘文件"
+                            + (size == null ? "" : "（约 " + size + "）")
+                    : "删除下载任务《" + task.getName() + "》，保留磁盘文件";
+
+            PendingAction pending = pendingActionService.register("deleteDownload",
+                    Map.of("torrentHash", torrentHash, "deleteFiles", withFiles), summary);
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("success", true);
+            payload.put("status", AWAITING_CONFIRMATION);
+            payload.put("confirmationId", pending.id());
+            payload.put("summary", summary);
+            payload.put("note", "还没有删除。请在回复里告诉用户去界面上的确认卡片点一下，不要说他删除了。");
+            return toJson(payload);
+        } catch (Exception e) {
+            return error("删除下载任务失败", e);
         }
     }
 
