@@ -542,19 +542,37 @@ try {
   {
     // 上面那个组件是照真 SFC 手抄的镜像 —— 真 SFC 进不了 esbuild（没有 Vue 插件），
     // 只能手搭。抄的东西一旦和真文件跑偏，上面的场景会绿着，界面上却什么都没有。
-    // 所以这两条直接读真文件，守住「卡片真的画在真模板上、决定真的引到 store」。
+    // 所以这几条直接读真文件，守住「卡片真的画在真模板上、决定真的引到 store」。
     //
-    // 只认接线方向，不认格式：这两个正则用「引号外不跨 >」的方式吃下整个开始标签，
+    // 只认接线方向，不认格式：这些正则用「引号外不跨 >」的方式吃下整个开始标签，
     // 缩进、属性顺序、引号风格怎么改都不影响；接线被拆掉才会红。
-    const readSource = (rel) => readFileSync(path.join(frontendRoot, 'src', rel), 'utf8')
+    //
+    // 先去掉 HTML 注释再匹配：把整个 <ConfirmCard> 块用 <!-- --> 包起来，卡片照样
+    // 不渲染，可注释里的字还留在文件里 —— 光靠「找得到这串字」会漏过去。
+    const stripComments = (src) => src.replace(/<!--[\s\S]*?-->/g, '')
+    const readSource = (rel) =>
+      stripComments(readFileSync(path.join(frontendRoot, 'src', rel), 'utf8'))
 
-    const confirmCardTag = readSource('components/chat/ChatMessageItem.vue').match(
-      /<ConfirmCard\b(?:[^>"']|"[^"]*"|'[^']*')*\/?>/,
-    )
+    const itemSource = readSource('components/chat/ChatMessageItem.vue')
+    const confirmCardTag = itemSource.match(/<ConfirmCard\b(?:[^>"']|"[^"]*"|'[^']*')*\/?>/)
+    const confirmTagText = confirmCardTag ? confirmCardTag[0] : ''
+
     check(
-      '真模板 ChatMessageItem.vue 用 message.confirms 渲染 ConfirmCard（把卡片真的接进真组件）',
-      !!confirmCardTag && /\bv-for\b/.test(confirmCardTag[0]) && /confirms/.test(confirmCardTag[0]),
+      '真模板 ChatMessageItem.vue 用 v-for 遍历 confirms 来渲染 ConfirmCard',
+      !!confirmCardTag &&
+        /\bv-for\s*=\s*(?:"[^"]*\bconfirms\b[^"]*"|'[^']*\bconfirms\b[^']*')/.test(confirmTagText),
       '匹配到的 <ConfirmCard> 标签 = ' + JSON.stringify(confirmCardTag ? confirmCardTag[0] : null),
+    )
+
+    check(
+      '真模板 ChatMessageItem.vue 的 ConfirmCard 带决定绑定（on-decide/@decide），点了会 emit decide',
+      !!confirmCardTag &&
+        /(?:on-decide|@decide)/.test(confirmTagText) &&
+        /emit\s*\(\s*['"]decide['"]/.test(itemSource),
+      '匹配到的 <ConfirmCard> 标签 = ' +
+        JSON.stringify(confirmCardTag ? confirmCardTag[0] : null) +
+        ' / 文件里 emit decide 调用 = ' +
+        String(/emit\s*\(\s*['"]decide['"]/.test(itemSource)),
     )
 
     const itemTag = readSource('views/ChatView.vue').match(
