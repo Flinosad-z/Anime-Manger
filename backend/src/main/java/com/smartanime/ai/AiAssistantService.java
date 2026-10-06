@@ -341,7 +341,7 @@ public class AiAssistantService {
     public ConfirmResultDTO confirm(String id, boolean approve) {
         PendingAction pending = pendingActionService.take(id).orElse(null);
         if (pending == null) {
-            throw BizException.notFound("这条确认已经失效了（可能已经处理过，或者超过了 10 分钟）。"
+            throw BizException.conflict("这条确认已经失效了（可能已经处理过，或者超过了 10 分钟）。"
                     + "请让助手重新执行一次。");
         }
         if (!approve) {

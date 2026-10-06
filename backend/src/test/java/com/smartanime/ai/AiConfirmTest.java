@@ -2,6 +2,7 @@ package com.smartanime.ai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartanime.common.BizException;
+import com.smartanime.common.ErrorCode;
 import com.smartanime.dto.ConfirmResultDTO;
 import com.smartanime.service.DownloadService;
 import org.junit.jupiter.api.DisplayName;
@@ -17,7 +18,6 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -73,6 +73,7 @@ class AiConfirmTest {
 
         assertThat(result.isSuccess()).isTrue();
         verifyNoInteractions(downloadService);
+        assertThat(pendingActionService.take(pending.id())).isEmpty();
     }
 
     @Test
@@ -83,6 +84,7 @@ class AiConfirmTest {
 
         assertThatThrownBy(() -> service.confirm(pending.id(), true))
                 .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo(ErrorCode.CONFLICT))
                 .satisfies(e -> assertThat(e.getMessage()).doesNotContain("已删除"));
         verify(downloadService).delete(anyString(), anyBoolean());
     }
@@ -92,6 +94,7 @@ class AiConfirmTest {
     void unknownIdIsRejected() {
         assertThatThrownBy(() -> service.confirm("不存在的-id", true))
                 .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo(ErrorCode.CONFLICT))
                 .satisfies(e -> assertThat(e.getMessage()).doesNotContain("已删除"));
         verifyNoInteractions(downloadService);
     }

@@ -17,6 +17,8 @@ public enum ErrorCode {
     PARAM_INVALID(400, "参数不合法"),
     /** 资源不存在 */
     NOT_FOUND(404, "资源不存在"),
+    /** 资源状态冲突 */
+    CONFLICT(409, "资源状态冲突"),
     /** 通用业务错误 */
     BUSINESS_ERROR(500, "业务处理失败"),
     /** 外部依赖不可用（mikan / qBittorrent / PotPlayer） */

@@ -32,6 +32,11 @@ public class BizException extends RuntimeException {
         return new BizException(ErrorCode.NOT_FOUND, message);
     }
 
+    /** 资源状态冲突 */
+    public static BizException conflict(String message) {
+        return new BizException(ErrorCode.CONFLICT, message);
+    }
+
     /** 外部系统调用失败 */
     public static BizException external(String message) {
         return new BizException(ErrorCode.EXTERNAL_ERROR, message);
