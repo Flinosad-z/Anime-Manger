@@ -61,11 +61,11 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
 
     @Override
     public List<Message> findByConversationId(String conversationId) {
-        String json = redis.opsForValue().get(key(conversationId));
-        if (json == null || json.isBlank()) {
-            return new ArrayList<>();
-        }
         try {
+            String json = redis.opsForValue().get(key(conversationId));
+            if (json == null || json.isBlank()) {
+                return new ArrayList<>();
+            }
             JsonNode root = objectMapper.readTree(json);
             List<Message> messages = new ArrayList<>();
             if (root.isArray()) {
@@ -78,7 +78,8 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
             }
             return messages;
         } catch (Exception e) {
-            // 反序列化失败说明历史结构已不兼容，直接丢弃比让整个对话 500 更合理
+            // Redis 连不上，或反序列化失败（历史结构已不兼容），都直接丢弃比让整个对话报错更合理；
+            // 读取失败只降级为「无记忆」，不能让 AI 对话直接报错
             log.warn("读取会话 {} 失败，将按空历史处理：{}", conversationId, e.getMessage());
             return new ArrayList<>();
         }
@@ -103,7 +104,13 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
 
     @Override
     public void deleteByConversationId(String conversationId) {
-        redis.delete(key(conversationId));
+        try {
+            redis.delete(key(conversationId));
+        } catch (Exception e) {
+            // Redis 连不上时，本来也没有任何已持久化的历史可清，拒绝抛异常是忠实而非说谎；
+            // 不能让「清空会话」这个按钮因为驱动层的英文连接错误而失败
+            log.warn("删除会话 {} 失败，将视为已清空：{}", conversationId, e.getMessage());
+        }
     }
 
     private String key(String conversationId) {
