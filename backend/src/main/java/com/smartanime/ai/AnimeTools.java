@@ -1,11 +1,15 @@
 package com.smartanime.ai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartanime.client.MikanTitleParser;
+import com.smartanime.client.QBittorrentClient;
 import com.smartanime.common.BizException;
 import com.smartanime.common.PageResult;
 import com.smartanime.dto.AnimeDTO;
+import com.smartanime.dto.AnimeSaveRequest;
 import com.smartanime.dto.DownloadRequest;
 import com.smartanime.dto.DownloadTaskDTO;
+import com.smartanime.dto.ImportResultDTO;
 import com.smartanime.dto.PlayResultDTO;
 import com.smartanime.dto.ResourceDTO;
 import com.smartanime.service.AnimeService;
@@ -22,6 +26,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -236,6 +241,155 @@ public class AnimeTools {
         } catch (Exception e) {
             return error("删除下载任务失败", e);
         }
+    }
+
+    @Tool(name = "listUnclassifiedDownloads",
+            description = "列出「已经下载完、但还没有归到任何番剧」的任务（下载页的「未归类」分组）。"
+                    + "这些任务的文件一集都没有进番剧库。用户说「把没归类的合集归一下」时先调用它，"
+                    + "从返回的 name 里看出是哪部番剧。")
+    public String listUnclassifiedDownloads() {
+        try {
+            // 判据必须和前端 stores/downloads.ts 的 unclassified 一致：
+            // animeId 为空 + 按 state 判定已下完，不能改成 progress >= 1（那会漏掉
+            // 有文件没勾选、停在 0.99x 却已经 uploading 的种子）
+            List<DownloadTaskDTO> tasks = downloadService.list().stream()
+                    .filter(task -> task.getAnimeId() == null)
+                    .filter(task -> QBittorrentClient.isCompleted(task.getState()))
+                    .limit(UNCLASSIFIED_LIMIT)
+                    .toList();
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("count", tasks.size());
+            List<Map<String, Object>> items = new ArrayList<>();
+            for (DownloadTaskDTO task : tasks) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("torrentHash", task.getTorrentHash());
+                item.put("name", task.getName());
+                item.put("state", task.getStateText());
+                item.put("size", MikanTitleParser.formatSize(task.getSizeBytes()));
+                item.put("imported", task.getImported());
+                items.add(item);
+            }
+            payload.put("items", items);
+            return toJson(payload);
+        } catch (Exception e) {
+            return error("查询未归类任务失败", e);
+        }
+    }
+
+    @Tool(name = "createAnime",
+            description = "新建一部番剧。本工具会先查重：库里已经有同名或同原名的番剧时不会新建，"
+                    + "而是把已有的 animeId 返回给你（duplicated=true），这时应直接用它去归类。"
+                    + "title 要从种子名里取：去掉字幕组、分辨率、集数区间、语言、编码这些噪声，"
+                    + "例如 `[星空字幕组] 无职转生 / Mushoku Tensei [01-23合集][简日双语][1080P][MP4]` "
+                    + "→ title=无职转生、originalTitle=Mushoku Tensei。拿不准就先问用户，不要猜。")
+    public String createAnime(
+            @ToolParam(description = "番剧的中文名") String title,
+            @ToolParam(description = "原名 / 日文名，没有就留空", required = false) String originalTitle,
+            @ToolParam(description = "简介，没有就留空", required = false) String summary) {
+        try {
+            String cleanTitle = title == null ? "" : title.trim();
+            if (cleanTitle.isEmpty()) {
+                return error("新建番剧失败", new BizException("番剧名不能为空"));
+            }
+            AnimeDTO same = findSameAnime(cleanTitle, originalTitle);
+            if (same != null) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("success", true);
+                payload.put("duplicated", true);
+                payload.put("animeId", same.getId());
+                payload.put("title", same.getTitle());
+                payload.put("message", "库里已经有《" + same.getTitle() + "》，直接用它，没有新建。");
+                return toJson(payload);
+            }
+            AnimeSaveRequest request = new AnimeSaveRequest();
+            request.setTitle(cleanTitle);
+            request.setOriginalTitle(blankToNull(originalTitle));
+            request.setSummary(blankToNull(summary));
+            AnimeDTO created = animeService.create(request);
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("success", true);
+            payload.put("duplicated", false);
+            payload.put("animeId", created.getId());
+            payload.put("title", created.getTitle());
+            payload.put("message", "已新建番剧《" + created.getTitle() + "》。");
+            return toJson(payload);
+        } catch (Exception e) {
+            return error("新建番剧失败", e);
+        }
+    }
+
+    @Tool(name = "classifyDownload",
+            description = "把一个下载任务归到某部番剧下，并立刻尝试入库。"
+                    + "torrentHash 来自 listUnclassifiedDownloads，animeId 来自 listLibrary 或 "
+                    + "createAnime，两个都不能自己编。返回的 message 是后台实际发生的事，照它说。")
+    public String classifyDownload(
+            @ToolParam(description = "下载任务的 torrentHash") String torrentHash,
+            @ToolParam(description = "要归到哪部番剧的 animeId") Long animeId) {
+        try {
+            ImportResultDTO result = downloadService.classify(torrentHash, animeId);
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("success", true);
+            payload.put("torrentHash", result.getTorrentHash());
+            payload.put("animeId", result.getAnimeId());
+            payload.put("animeTitle", result.getAnimeTitle());
+            payload.put("importedEpisodes", result.getImportedEpisodes());
+            payload.put("skipped", result.getSkipped());
+            payload.put("message", result.getMessage());
+            return toJson(payload);
+        } catch (Exception e) {
+            return error("归类失败", e);
+        }
+    }
+
+    @Tool(name = "syncDownload",
+            description = "手动把一个下载任务同步入库（把它的视频文件登记成剧集）。"
+                    + "任务还没下载完、或者没关联番剧时不会入库，原因在返回的 message 里。")
+    public String syncDownload(
+            @ToolParam(description = "下载任务的 torrentHash") String torrentHash) {
+        try {
+            ImportResultDTO result = downloadService.sync(torrentHash);
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("success", true);
+            payload.put("torrentHash", result.getTorrentHash());
+            payload.put("animeTitle", result.getAnimeTitle());
+            payload.put("importedEpisodes", result.getImportedEpisodes());
+            payload.put("skipped", result.getSkipped());
+            payload.put("message", result.getMessage());
+            return toJson(payload);
+        } catch (Exception e) {
+            return error("同步入库失败", e);
+        }
+    }
+
+    /**
+     * 在库里找一部「就是它」的番剧。
+     *
+     * <p>归一化（去空白 + 小写）后**只认完全相等**，不做包含匹配 ——
+     * 包含会把《无职转生 第二季》误判成《无职转生》，于是第二季的合集被归到第一季名下，
+     * 比建重复的番剧更难发现。</p>
+     */
+    private AnimeDTO findSameAnime(String title, String originalTitle) {
+        String wantTitle = normalizeName(title);
+        String wantOriginal = normalizeName(originalTitle);
+        PageResult<AnimeDTO> page = animeService.list(null, null, 1, SAME_NAME_SCAN_LIMIT);
+        for (AnimeDTO item : page.getList()) {
+            if (!wantTitle.isEmpty() && normalizeName(item.getTitle()).equals(wantTitle)) {
+                return item;
+            }
+            if (!wantOriginal.isEmpty() && normalizeName(item.getOriginalTitle()).equals(wantOriginal)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    private static String normalizeName(String value) {
+        return value == null ? "" : value.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     /**
