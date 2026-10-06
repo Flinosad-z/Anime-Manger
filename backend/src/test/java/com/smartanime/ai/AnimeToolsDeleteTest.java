@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -34,15 +33,35 @@ class AnimeToolsDeleteTest {
 
     private final DownloadService downloadService = mock(DownloadService.class);
     private final PendingActionService pendingActionService = new PendingActionService();
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final AnimeTools tools = new AnimeTools(
             mock(ResourceService.class), downloadService, mock(AnimeService.class),
-            mock(PlayService.class), new ObjectMapper(), pendingActionService);
+            mock(PlayService.class), objectMapper, pendingActionService);
 
     private String callDelete(boolean deleteFiles) {
         pendingActionService.beginTurn("conv-1");
         String json = tools.deleteDownload(HASH, deleteFiles);
         pendingActionService.endTurn();
         return json;
+    }
+
+    /** 从工具返回的 JSON 里取出某个字段的文本（summary / note） */
+    private String field(String json, String name) {
+        try {
+            return objectMapper.readTree(json).path(name).asText();
+        } catch (Exception e) {
+            throw new AssertionError("解析 deleteDownload 返回的 JSON 失败", e);
+        }
+    }
+
+    /** 两段说明共享开头，取「删文件」分支在公共前缀之后的专属尾巴 */
+    private static String tailAfterCommonPrefix(String longer, String shorter) {
+        int i = 0;
+        while (i < longer.length() && i < shorter.length()
+                && longer.charAt(i) == shorter.charAt(i)) {
+            i++;
+        }
+        return longer.substring(i);
     }
 
     @Test
@@ -72,7 +91,13 @@ class AnimeToolsDeleteTest {
         String json = callDelete(false);
 
         assertThat(json).contains("awaiting_confirmation");
-        assertThat(json).contains("还没有删除");
+        // 结论方向：note 绝不能让人觉得删除已经做完，否则「待确认」被说成了「已执行」。
+        // 这里和 DownloadImportMessageTest 一个思路 —— 成功措辞不止一种写法，各查一遍。
+        assertThat(field(json, "note"))
+                .isNotBlank()
+                .doesNotContain("已完成")
+                .doesNotContain("已删除")
+                .doesNotContain("删除完成");
     }
 
     @Test
@@ -84,10 +109,12 @@ class AnimeToolsDeleteTest {
         task.setSizeBytes(18_400_000_000L);
         when(downloadService.detail(HASH)).thenReturn(task);
 
-        String json = callDelete(true);
+        String withFiles = callDelete(true);
+        String keepFiles = callDelete(false);
 
-        assertThat(json).contains("无职转生 01-23合集");
-        assertThat(json).contains("磁盘文件");
+        assertThat(withFiles).contains("无职转生 01-23合集");
+        // 删文件 / 不删文件是两条不同的说明；用词可以改，但两条不能变成同一条。
+        assertThat(field(withFiles, "summary")).isNotEqualTo(field(keepFiles, "summary"));
     }
 
     @Test
@@ -98,9 +125,13 @@ class AnimeToolsDeleteTest {
         task.setName("某某合集");
         when(downloadService.detail(HASH)).thenReturn(task);
 
-        String json = callDelete(false);
+        String withFilesSummary = field(callDelete(true), "summary");
+        String keepFilesSummary = field(callDelete(false), "summary");
 
-        assertThat(json).contains("保留");
+        assertThat(keepFilesSummary).isNotEqualTo(withFilesSummary);
+        // 两条说明共享「删除下载任务《真名》」开头，差异只在后面的文件去向；
+        // 从「删文件」分支取出它的专属尾巴，断言「不删文件」分支里没有这句话。
+        assertThat(keepFilesSummary).doesNotContain(tailAfterCommonPrefix(withFilesSummary, keepFilesSummary));
     }
 
     @Test
