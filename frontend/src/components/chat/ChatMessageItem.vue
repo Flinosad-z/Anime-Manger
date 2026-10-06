@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ToolStepList from './ToolStepList.vue'
+import ConfirmCard from './ConfirmCard.vue'
 import type { ChatMessage } from '@/api/types'
 
 /**
@@ -8,6 +9,9 @@ import type { ChatMessage } from '@/api/types'
  * 套气泡反而把内容挤成一条窄柱。
  */
 defineProps<{ message: ChatMessage }>()
+
+/** 卡片自己不碰 store，保持可单独渲染；点按钮时往上抛，由页面落到 store */
+const emit = defineEmits<{ decide: [id: string, approve: boolean] }>()
 </script>
 
 <template>
@@ -30,6 +34,13 @@ defineProps<{ message: ChatMessage }>()
       <p v-else-if="message.streaming && !message.steps?.length" class="msg-text pending">
         <span class="caret" />
       </p>
+
+      <ConfirmCard
+        v-for="item in message.confirms ?? []"
+        :key="item.id"
+        :confirm="item"
+        :on-decide="(id, approve) => emit('decide', id, approve)"
+      />
     </div>
   </div>
 </template>

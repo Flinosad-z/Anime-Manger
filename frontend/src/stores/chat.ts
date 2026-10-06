@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { aiApi, describeError, streamSSE, toChatMessages } from '@/api'
-import type { AiStreamEvent, ChatMessage, ToolStep } from '@/api/types'
+import type { AiStreamEvent, ChatMessage, PendingConfirm, ToolStep } from '@/api/types'
+import { useDownloadStore } from './downloads'
 
 /** 工具名 → 界面文案（规格 4.7 的 @Tool 清单） */
 const TOOL_META: Record<string, { label: string; running: string; done: string }> = {
@@ -10,6 +11,15 @@ const TOOL_META: Record<string, { label: string; running: string; done: string }
   listLibrary: { label: '查询番剧库', running: '正在查询番剧库', done: '已读取番剧库' },
   playEpisode: { label: '拉起播放', running: '正在拉起 PotPlayer', done: '已启动播放' },
   getDownloadStatus: { label: '读取下载进度', running: '正在读取下载进度', done: '已读取下载进度' },
+  listUnclassifiedDownloads: {
+    label: '查找未归类',
+    running: '正在查找未归类的合集',
+    done: '已找到未归类的合集',
+  },
+  createAnime: { label: '新建番剧', running: '正在新建番剧', done: '已新建番剧' },
+  classifyDownload: { label: '归类', running: '正在归类并入库', done: '已归类' },
+  syncDownload: { label: '同步入库', running: '正在同步入库', done: '已同步入库' },
+  deleteDownload: { label: '删除下载', running: '正在准备删除', done: '已提交删除确认' },
 }
 
 function metaOf(name: string) {
@@ -51,7 +61,19 @@ export const useChatStore = defineStore('chat', () => {
     historyLoading.value = true
     try {
       const raw = await aiApi.history(conversation.value)
-      messages.value = toChatMessages(raw)
+      messages.value = toChatMessages(raw.messages)
+      // 卡片活在内存里，刷新一次就没了，而后端那条动作还活着。
+      // 挂到最后一条助手消息上 —— 那正是说「界面上有张卡片」的那条。
+      const last = [...messages.value].reverse().find((m) => m.role === 'assistant')
+      if (last && raw.pendingConfirms.length) {
+        last.confirms = raw.pendingConfirms.map((c) => ({
+          id: c.id,
+          action: c.action,
+          summary: c.summary,
+          expiresAt: c.expiresAt,
+          status: 'pending' as const,
+        }))
+      }
       error.value = ''
     } catch (err) {
       // 历史接口失败不阻塞对话，只是没有开场白
@@ -91,6 +113,19 @@ export const useChatStore = defineStore('chat', () => {
     if (event.type === 'error') {
       message.error = true
       message.content += `\n\n出错：${event.message}`
+      return
+    }
+    if (event.type === 'confirm') {
+      const confirms = message.confirms ?? (message.confirms = [])
+      // 后端同一轮只会推一次，但重连/重放时别摆两张一样的卡片
+      if (!confirms.some((c) => c.id === event.id)) {
+        confirms.push({
+          id: event.id,
+          action: event.action,
+          summary: event.summary,
+          status: 'pending',
+        })
+      }
       return
     }
     if (event.type !== 'tool') return
@@ -182,6 +217,38 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  function confirmTarget(id: string): PendingConfirm | undefined {
+    for (const message of messages.value) {
+      const found = message.confirms?.find((c) => c.id === id)
+      if (found) return found
+    }
+    return undefined
+  }
+
+  /**
+   * 用户点了确认卡片上的按钮。
+   *
+   * 执行在后端，前端只负责显示结果 —— 包括「已经失效了」这种失败：
+   * 那说明这条动作超时或已经处理过，如实显示比假装成功安全得多。
+   */
+  async function confirmPending(id: string, approve: boolean) {
+    const target = confirmTarget(id)
+    if (!target || target.status !== 'pending') return
+    target.status = 'running'
+    target.message = undefined
+    try {
+      const result = await aiApi.confirm(id, approve)
+      target.status = approve ? 'done' : 'cancelled'
+      target.message = result.message
+      // 删除是后端工具调用干的，前端没有别的地方会知道。不刷这一次的话，
+      // 用户回到下载页会看见那个任务还好端端摆着，以为根本没删掉。
+      if (approve) await useDownloadStore().refresh(true)
+    } catch (err) {
+      target.status = 'failed'
+      target.message = describeError(err)
+    }
+  }
+
   return {
     messages,
     streaming,
@@ -193,5 +260,6 @@ export const useChatStore = defineStore('chat', () => {
     clear,
     abort,
     send,
+    confirmPending,
   }
 })

@@ -92,7 +92,8 @@ function useExample(example: string) {
 
         <h2 class="intro-title">告诉它你想看什么</h2>
         <p class="intro-desc">
-          助手能调用搜索、下载、播放和库存四个工具。它做事的过程会以步骤形式出现在回答里，
+          助手能搜索资源、提交下载、查看进度、查番剧库、拉起播放，也能把没归类的合集归类入库 ——
+          删除这类不可逆的动作会在对话里给一张卡片，要你点一下才会执行。它做事的过程会以步骤形式出现在回答里，
           你能看到它搜了什么、提交了什么。
         </p>
 
@@ -109,7 +110,12 @@ function useExample(example: string) {
 
       <!-- 对话 -->
       <div v-else class="chat-messages">
-        <ChatMessageItem v-for="message in chat.messages" :key="message.id" :message="message" />
+        <ChatMessageItem
+          v-for="message in chat.messages"
+          :key="message.id"
+          :message="message"
+          @decide="chat.confirmPending"
+        />
       </div>
 
       <div ref="bottom" class="chat-anchor" />

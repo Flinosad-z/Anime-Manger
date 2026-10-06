@@ -251,11 +251,30 @@ export interface SubscriptionPayload {
 
 /* ---------------- AI ---------------- */
 
+export type ConfirmStatus = 'pending' | 'running' | 'done' | 'cancelled' | 'failed'
+
+/** 一个等用户点确认的破坏性动作。参数不在前端 —— 后端执行时只看它自己存的那一份 */
+export interface PendingConfirm {
+  id: string
+  action: string
+  summary: string
+  expiresAt?: number | null
+  status: ConfirmStatus
+  /** 执行完的结果文案，或失败原因 */
+  message?: string
+}
+
+export interface ConfirmResult {
+  success: boolean
+  message: string
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
   steps?: ToolStep[]
+  confirms?: PendingConfirm[]
   error?: boolean
   createdAt: number
   streaming?: boolean
@@ -273,6 +292,7 @@ export interface ToolStep {
 export type AiStreamEvent =
   | { type: 'text'; content: string }
   | { type: 'tool'; name: string; args?: Record<string, unknown>; result?: string }
+  | { type: 'confirm'; id: string; action: string; summary: string }
   | { type: 'done' }
   | { type: 'error'; message: string }
 

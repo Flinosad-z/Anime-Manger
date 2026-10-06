@@ -22,7 +22,7 @@
  * 「把回复对象改成裸对象」这类改动 —— 那种改动下下面每一条都会红。
  */
 import { createRequire } from 'node:module'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -65,6 +65,9 @@ export function __setFailure(message: string) {
   failure = message
 }
 
+/** 记下每一次确认点击，用来断言「点了几次、点的哪一边」 */
+export const __confirmCalls: { id: string; approve: boolean }[] = []
+
 /** 只替换网络这一层：按剧本把事件交给 onEvent，然后正常 resolve */
 export async function streamSSE(
   _url: string,
@@ -81,8 +84,19 @@ export async function streamSSE(
 }
 
 export const aiApi = {
-  history: async () => [],
+  history: async () => ({ messages: [], pendingConfirms: [] }),
   clear: async () => undefined,
+  confirm: async (id: string, approve: boolean) => {
+    __confirmCalls.push({ id, approve })
+    return {
+      success: true,
+      message: approve ? '已删除该下载任务，并删除了磁盘文件。' : '已取消，什么都没有改动。',
+    }
+  },
+}
+/** 下载 store 会被 chat store 间接拉进来（确认成功后刷一次下载页），所以这个也要有 */
+export const downloadApi = {
+  list: async () => [],
 }
 export const describeError = (err: unknown) => String((err as Error)?.message ?? err)
 export const toChatMessages = (raw: unknown) => (Array.isArray(raw) ? raw : [])
@@ -92,7 +106,7 @@ const ENTRY = `
 import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import { createPinia } from 'pinia'
 import { useChatStore } from '@/stores/chat'
-import { __setScript, __setFailure } from '@/api'
+import { __setScript, __setFailure, __confirmCalls } from '@/api'
 
 type N = any
 
@@ -157,6 +171,7 @@ function makeMessageItem(snapshots: any[]) {
           streaming: message.streaming === true,
           error: message.error === true,
           steps: steps.map((step: any) => ({ label: step.label, status: step.status })),
+          confirms: (message.confirms ?? []).map((c: any) => ({ id: c.id, status: c.status })),
         })
 
         const nodes: N[] = []
@@ -187,6 +202,26 @@ function makeMessageItem(snapshots: any[]) {
           // 流式刚打开、还没有任何内容时，照 ChatMessageItem 那样给一个占位
           nodes.push(h('p', { class: 'msg-text pending' }, '[等待]'))
         }
+
+        // 待确认卡片。镜像必须和 ChatMessageItem + ConfirmCard 一致：
+        // 待确认时给两个按钮，点完之后按钮消失、变成一行结果。
+        const confirms = message.confirms ?? []
+        if (confirms.length) {
+          nodes.push(
+            h(
+              'div',
+              { class: 'confirms' },
+              confirms.map((c: any) =>
+                h(
+                  'div',
+                  { class: 'confirm ' + c.status },
+                  c.summary +
+                    (c.status === 'pending' ? '[确认][取消]' : '<' + c.status + '>' + (c.message ?? '')),
+                ),
+              ),
+            ),
+          )
+        }
         return h('div', { class: 'msg ' + message.role }, nodes)
       }
     },
@@ -198,6 +233,9 @@ function makeMessageItem(snapshots: any[]) {
  * 每次重新建，否则上一个场景的残留会把断言搅乱。
  */
 export function mountChat() {
+  // 每个场景都要新的 app，确认调用记录也跟着重来 —— 否则上一个场景的点击
+  // 会算到这一个场景头上（存储模块是单例，mountChat 之间会共享这个数组）。
+  __confirmCalls.length = 0
   const snapshots: any[] = []
   const ChatMessageItem = makeMessageItem(snapshots)
 
@@ -227,6 +265,7 @@ export function mountChat() {
     text: () => flatten(container),
     setScript: __setScript,
     setFailure: __setFailure,
+    confirmCalls: __confirmCalls,
     flush: () => nextTick(),
   }
 }
@@ -386,6 +425,145 @@ try {
       '出错时错误文案会显示在界面上（而不是留一个空白气泡）',
       app.text().includes('AI 助手暂时不可用') && last.error === true,
       '界面文字 = ' + JSON.stringify(app.text()),
+    )
+  }
+
+  // ---------------------------------------------------------------
+  console.log('场景 4：待确认的删除卡片')
+  // ---------------------------------------------------------------
+  {
+    const app = mountChat()
+    app.setScript(
+      [
+        { type: 'tool', name: 'deleteDownload', args: { torrentHash: 'abc', deleteFiles: true } },
+        {
+          type: 'tool',
+          name: 'deleteDownload',
+          args: { torrentHash: 'abc', deleteFiles: true },
+          result: '{"status":"awaiting_confirmation"}',
+        },
+        { type: 'text', content: '我没有直接删，' },
+        { type: 'text', content: '界面上有一张确认卡片，你点一下才会删。' },
+        {
+          type: 'confirm',
+          id: 'c1',
+          action: 'deleteDownload',
+          summary: '删除下载任务《无职转生 01-23合集》，并删除磁盘文件（约 18.4 GB）',
+        },
+      ],
+      5,
+    )
+    await app.chat.send('把那个合集删了')
+    await app.flush()
+
+    check(
+      '后端给的确认事件真的画到了界面上（不是只进了 store）',
+      app.text().includes('无职转生 01-23合集') && app.text().includes('[确认]'),
+      '界面文字 = ' + JSON.stringify(app.text()),
+    )
+
+    // 新工具也要有中文文案。漏了不会报错，界面会写「正在执行 deleteDownload」。
+    const runningLabels = [
+      ...new Set(
+        app.snapshots.flatMap((s) =>
+          s.steps.filter((step) => step.status === 'running').map((step) => step.label),
+        ),
+      ),
+    ]
+    check(
+      '新工具的运行中文案是中文（不能把英文工具名直接摆给用户）',
+      runningLabels.every((label) => !/[A-Za-z]/.test(label)),
+      '进行中的文案 = ' + JSON.stringify(runningLabels),
+    )
+    check(
+      '待确认时界面上有按钮，且还没执行过',
+      app.confirmCalls.length === 0,
+      '调用记录 = ' + JSON.stringify(app.confirmCalls),
+    )
+
+    await app.chat.confirmPending('c1', true)
+    await app.flush()
+
+    check(
+      '点确认之后按钮收起来、结果文案出现',
+      !app.text().includes('[确认]') && app.text().includes('已删除该下载任务'),
+      '界面文字 = ' + JSON.stringify(app.text()),
+    )
+    check(
+      '点确认只调用一次，带的是 approve=true',
+      app.confirmCalls.length === 1 && app.confirmCalls[0].approve === true,
+      '调用记录 = ' + JSON.stringify(app.confirmCalls),
+    )
+
+    // 连点第二次：后端那边同一条动作取过即失效，前端不该再发一次请求
+    await app.chat.confirmPending('c1', true)
+    check(
+      '已经处理过的卡片再点不会有第二次请求',
+      app.confirmCalls.length === 1,
+      '调用记录 = ' + JSON.stringify(app.confirmCalls),
+    )
+  }
+
+  // ---------------------------------------------------------------
+  console.log('场景 5：取消确认')
+  // ---------------------------------------------------------------
+  {
+    const app = mountChat()
+    app.setScript(
+      [
+        { type: 'text', content: '好的，' },
+        {
+          type: 'confirm',
+          id: 'c2',
+          action: 'deleteDownload',
+          summary: '删除下载任务《某某合集》，保留磁盘文件',
+        },
+      ],
+      5,
+    )
+    await app.chat.send('算了先别删')
+    await app.flush()
+
+    await app.chat.confirmPending('c2', false)
+    await app.flush()
+
+    check(
+      '取消时带的是 approve=false，界面如实显示已取消',
+      app.confirmCalls.length === 1 &&
+        app.confirmCalls[0].approve === false &&
+        app.text().includes('什么都没有改动'),
+      '调用记录 = ' + JSON.stringify(app.confirmCalls) + ' / 界面 = ' + JSON.stringify(app.text()),
+    )
+  }
+
+  // ---------------------------------------------------------------
+  console.log('场景 6：真模板的接线（直接读盘上的 .vue，不看镜像）')
+  // ---------------------------------------------------------------
+  {
+    // 上面那个组件是照真 SFC 手抄的镜像 —— 真 SFC 进不了 esbuild（没有 Vue 插件），
+    // 只能手搭。抄的东西一旦和真文件跑偏，上面的场景会绿着，界面上却什么都没有。
+    // 所以这两条直接读真文件，守住「卡片真的画在真模板上、决定真的引到 store」。
+    //
+    // 只认接线方向，不认格式：这两个正则用「引号外不跨 >」的方式吃下整个开始标签，
+    // 缩进、属性顺序、引号风格怎么改都不影响；接线被拆掉才会红。
+    const readSource = (rel) => readFileSync(path.join(frontendRoot, 'src', rel), 'utf8')
+
+    const confirmCardTag = readSource('components/chat/ChatMessageItem.vue').match(
+      /<ConfirmCard\b(?:[^>"']|"[^"]*"|'[^']*')*\/?>/,
+    )
+    check(
+      '真模板 ChatMessageItem.vue 用 message.confirms 渲染 ConfirmCard（把卡片真的接进真组件）',
+      !!confirmCardTag && /\bv-for\b/.test(confirmCardTag[0]) && /confirms/.test(confirmCardTag[0]),
+      '匹配到的 <ConfirmCard> 标签 = ' + JSON.stringify(confirmCardTag ? confirmCardTag[0] : null),
+    )
+
+    const itemTag = readSource('views/ChatView.vue').match(
+      /<ChatMessageItem\b(?:[^>"']|"[^"]*"|'[^']*')*\/?>/,
+    )
+    check(
+      '真页面 ChatView.vue 把卡片的决定引到 store（给 ChatMessageItem 绑 @decide="chat.confirmPending"）',
+      !!itemTag && /@decide/.test(itemTag[0]) && /chat\.confirmPending/.test(itemTag[0]),
+      '匹配到的 <ChatMessageItem> 标签 = ' + JSON.stringify(itemTag ? itemTag[0] : null),
     )
   }
 } finally {

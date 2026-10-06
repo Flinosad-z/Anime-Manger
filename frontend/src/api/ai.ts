@@ -1,7 +1,7 @@
-import { del, get } from './request'
-import type { ChatMessage } from './types'
+import { del, get, post } from './request'
+import type { ChatMessage, ConfirmResult } from './types'
 
-/* AI 助手历史 — 规格 4.7 */
+/* AI 助手历史与确认 — 规格 4.7 */
 
 export interface RawHistoryMessage {
   role: 'user' | 'assistant'
@@ -9,18 +9,41 @@ export interface RawHistoryMessage {
   createdAt?: string
 }
 
+export interface RawPendingConfirm {
+  id: string
+  action: string
+  summary: string
+  /** 毫秒时间戳（后端是 Long）；前端不做转换，直接拿来显示或判断过期 */
+  expiresAt?: number | null
+}
+
+export interface RawHistory {
+  messages: RawHistoryMessage[]
+  pendingConfirms: RawPendingConfirm[]
+}
+
 export const aiApi = {
-  /** 历史消息由调用方做格式转换，这里只保证拿到原始数组 */
-  async history(conversationId: string): Promise<RawHistoryMessage[]> {
-    const data = await get<RawHistoryMessage[] | { list?: RawHistoryMessage[] }>(
-      `/ai/history/${conversationId}`,
-    )
-    if (Array.isArray(data)) return data
-    return data?.list ?? []
+  /** 历史消息 + 还没过期的待确认动作（刷新页面后靠后者把卡片补回来） */
+  async history(conversationId: string): Promise<RawHistory> {
+    const data = await get<RawHistory | RawHistoryMessage[]>(`/ai/history/${conversationId}`)
+    // 兼容只有消息数组的旧形状，避免后端没更新时整个历史都报错
+    if (Array.isArray(data)) return { messages: data, pendingConfirms: [] }
+    return {
+      messages: data?.messages ?? [],
+      pendingConfirms: data?.pendingConfirms ?? [],
+    }
   },
 
   clear(conversationId: string) {
     return del<boolean>(`/ai/history/${conversationId}`)
+  },
+
+  /**
+   * 确认或取消一个待确认动作。只传 approve —— 删哪个任务由后端登记时定下来，
+   * 前端传什么都不作数（规格 4.7 的三条硬规矩之一）。
+   */
+  confirm(id: string, approve: boolean) {
+    return post<ConfirmResult>(`/ai/confirmations/${id}`, { approve })
   },
 }
 
