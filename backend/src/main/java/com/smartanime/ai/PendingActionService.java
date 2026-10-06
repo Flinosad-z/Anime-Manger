@@ -49,9 +49,17 @@ public class PendingActionService {
         return currentConversation.compareAndSet(null, conversationId);
     }
 
-    /** 结束一轮。会超时、客户端断开、异常三条路上各调一次，所以必须幂等 */
-    public void endTurn() {
-        currentConversation.set(null);
+    /**
+     * 结束一轮。正常完成、超时、客户端断开三条路上各会调一次，所以必须幂等：
+     * 只有这一轮还持有闸门时才释放，第二次调用（这一轮早已过期）不会误伤别人。
+     *
+     * <p>校验持有者是为了堵住「串台」：A 轮客户端断开后 B 轮进场，A 的响应式流
+     * 并没有被取消、照常走完收尾，若无条件清空就会把 B 的闸门一起抹掉。</p>
+     */
+    public void endTurn(String conversationId) {
+        if (!currentConversation.compareAndSet(conversationId, null)) {
+            log.warn("结束对话轮次时该会话已不持有闸门，跳过释放：{}", conversationId);
+        }
     }
 
     /**

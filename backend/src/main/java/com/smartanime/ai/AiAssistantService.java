@@ -163,12 +163,12 @@ public class AiAssistantService {
         }
 
         emitter.onTimeout(() -> {
-            pendingActionService.endTurn();
+            pendingActionService.endTurn(conversationId);
             emitter.complete();
         });
         emitter.onError(e -> {
             // 客户端断开也会走到这里，轮次必须还回去，否则这条闸门就永久锁死了
-            pendingActionService.endTurn();
+            pendingActionService.endTurn(conversationId);
             log.debug("SSE 连接异常：{}", e.getMessage());
         });
 
@@ -213,7 +213,7 @@ public class AiAssistantService {
      */
     private void finishTurn(SseEmitter emitter, String conversationId) {
         emitPendingConfirmations(conversationId, event -> send(emitter, event));
-        pendingActionService.endTurn();
+        pendingActionService.endTurn(conversationId);
         send(emitter, Map.of("type", "done"));
         emitter.complete();
     }

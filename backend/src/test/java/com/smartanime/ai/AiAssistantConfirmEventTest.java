@@ -39,7 +39,7 @@ class AiAssistantConfirmEventTest {
         pendingActionService.beginTurn("conv-1");
         PendingAction pending = pendingActionService.register("deleteDownload",
                 Map.of("torrentHash", "abc"), "删除下载任务《某某合集》");
-        pendingActionService.endTurn();
+        pendingActionService.endTurn("conv-1");
 
         List<Map<String, Object>> events = drain("conv-1");
 
@@ -56,7 +56,7 @@ class AiAssistantConfirmEventTest {
     void doesNotRepeat() {
         pendingActionService.beginTurn("conv-1");
         pendingActionService.register("deleteDownload", Map.of("torrentHash", "abc"), "…");
-        pendingActionService.endTurn();
+        pendingActionService.endTurn("conv-1");
 
         assertThat(drain("conv-1")).hasSize(1);
         assertThat(drain("conv-1")).isEmpty();
@@ -67,7 +67,7 @@ class AiAssistantConfirmEventTest {
     void doesNotLeakAcrossConversations() {
         pendingActionService.beginTurn("conv-other");
         pendingActionService.register("deleteDownload", Map.of("torrentHash", "abc"), "…");
-        pendingActionService.endTurn();
+        pendingActionService.endTurn("conv-other");
 
         assertThat(drain("conv-1")).isEmpty();
     }

@@ -24,7 +24,7 @@ class PendingActionServiceTest {
         service.beginTurn(conversationId);
         PendingAction pending = service.register("deleteDownload",
                 Map.of("torrentHash", "abc", "deleteFiles", true), "删除《X》");
-        service.endTurn();
+        service.endTurn(conversationId);
         return pending;
     }
 
@@ -109,9 +109,22 @@ class PendingActionServiceTest {
         assertThat(service.beginTurn(CONV)).isTrue();
         assertThat(service.beginTurn("conv-2")).isFalse();
 
-        service.endTurn();
+        service.endTurn(CONV);
 
         assertThat(service.beginTurn("conv-2")).isTrue();
+    }
+
+    @Test
+    @DisplayName("已过期的轮次不能再释放闸门：迟到的收尾不会抹掉新轮次的持有权")
+    void staleTurnDoesNotReleaseGate() {
+        assertThat(service.beginTurn("conv-1")).isTrue();
+        service.endTurn("conv-1");
+        assertThat(service.beginTurn("conv-2")).isTrue();
+
+        // conv-1 早已结束，它的收尾迟到又调了一次 endTurn，不该把 conv-2 的闸门抹掉
+        service.endTurn("conv-1");
+
+        assertThat(service.beginTurn("conv-3")).isFalse();
     }
 
     @Test

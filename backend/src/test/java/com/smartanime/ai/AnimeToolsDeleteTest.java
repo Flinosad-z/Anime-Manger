@@ -41,7 +41,7 @@ class AnimeToolsDeleteTest {
     private String callDelete(boolean deleteFiles) {
         pendingActionService.beginTurn("conv-1");
         String json = tools.deleteDownload(HASH, deleteFiles);
-        pendingActionService.endTurn();
+        pendingActionService.endTurn("conv-1");
         return json;
     }
 
