@@ -18,6 +18,10 @@
  *   · 调用真的 pickScript，按**工具名**（不是文案）辨认分支，钉死「删除/归类必须在下载之前」
  *   · 驱动真的 runDemoStream，断言 confirm 事件的 id 就等于那条删除脚本的 torrentHash
  *     （这是让演示删除路由能找到那一行的跨文件不变量，别处没有东西验它）
+ *   · 断言未知 hash 的回复**不是**「已删」那一句，反之亦然（方向断言，两边都不能混成一句）
+ *   · 断言归类脚本里的「已登记 N 集」的 N 来自真 demoImportResult（写死一个数就会红）
+ *   · 断言「下完没」的判据是 downloadCompleted（看 state），不是 progress>=1
+ *   · 断言下载列表为空时不推删除确认（不能给一张删不掉的确认卡）
  *
  * 每个场景都用 `?v=N` 重新 import 一次真包，拿到全新的 module 单例（全新的 demoState），
  * 免得上一个场景改过的 state 把下一个场景搅乱。
@@ -54,8 +58,10 @@ const ENTRY = `
 import { matchDemoRoute } from '@/api/demoRouter'
 import { demoState } from '@/api/demoStore'
 import { pickScript, runDemoStream } from '@/api/demoStream'
+import { demoImportResult } from '@/api/demoRoutesResource'
+import { downloadCompleted } from '@/utils/status'
 
-export { matchDemoRoute, demoState, pickScript, runDemoStream }
+export { matchDemoRoute, demoState, pickScript, runDemoStream, demoImportResult, downloadCompleted }
 `
 
 async function buildBundle() {
@@ -182,20 +188,48 @@ try {
   }
 
   // ---------------------------------------------------------------
-  console.log('场景 4：不存在的任务被正常处理，不崩')
+  console.log('场景 4：不存在的任务被正常处理，且不得答成「已删」')
   // ---------------------------------------------------------------
   {
     const { matchDemoRoute, demoState } = await fresh()
-    const before = demoState.downloads.length
-    const res = await matchDemoRoute({
+
+    // 先跑「无匹配」这一侧：此刻列表是完整的、没人动过，长度基线最干净。
+    const beforeNone = demoState.downloads.length
+    const resNone = await matchDemoRoute({
       method: 'POST',
       url: '/api/ai/confirmations/' + 'f'.repeat(40),
       data: { approve: true },
     })
     check(
       '对一个不在列表里的 hash，code=0、success=true、长度不变（只断言形状，不钉那句话）',
-      res && res.code === 0 && res.data && res.data.success === true && demoState.downloads.length === before,
-      '返回 = ' + JSON.stringify(res) + ' / 长度 ' + before + ' → ' + demoState.downloads.length,
+      resNone && resNone.code === 0 && resNone.data && resNone.data.success === true && demoState.downloads.length === beforeNone,
+      '返回 = ' + JSON.stringify(resNone) + ' / 长度 ' + beforeNone + ' → ' + demoState.downloads.length,
+    )
+    const msgNone = resNone && resNone.data ? resNone.data.message : undefined
+    const removedNone = beforeNone - demoState.downloads.length
+
+    // 再跑「真删」这一侧：换一个**真在列表里**的 hash，它必然删掉一条 ——
+    // 于是它那句回复和「无匹配」那句必须是**两句不同的话**。
+    // 只钉「两句不能相同」这个方向，不钉任何一句的原话：改文案不会红，两边被合成一句才会红。
+    const realHash = demoState.downloads[0].torrentHash
+    const beforeReal = demoState.downloads.length
+    const resReal = await matchDemoRoute({
+      method: 'POST',
+      url: '/api/ai/confirmations/' + realHash,
+      data: { approve: true },
+    })
+    const msgReal = resReal && resReal.data ? resReal.data.message : undefined
+    const removedReal = beforeReal - demoState.downloads.length
+
+    check(
+      '真删一条：列表真的少一条，且它的回复与「无匹配」那句不是同一句（真删掉了才配说删）',
+      removedReal === 1 && typeof msgReal === 'string' && msgReal.length > 0 && msgReal !== msgNone,
+      '真删回复 = ' + JSON.stringify(msgReal) + ' / 无匹配回复 = ' + JSON.stringify(msgNone),
+    )
+    check(
+      '无匹配：列表一条没少，且它的回复与「真删」那句不是同一句（没删掉就不许答成已删）',
+      removedNone === 0 && typeof msgNone === 'string' && msgNone.length > 0 && msgNone !== msgReal,
+      '无匹配回复 = ' + JSON.stringify(msgNone) + ' / 真删回复 = ' + JSON.stringify(msgReal),
     )
   }
 
@@ -313,6 +347,103 @@ try {
         events.some((e) => e.type === 'done'),
       '事件类型序列 = ' + JSON.stringify(events.map((e) => e.type + (e.name ? ':' + e.name : ''))),
     )
+  }
+
+  // ---------------------------------------------------------------
+  console.log('场景 8：归类脚本里的集数来自真源头，不是写死的')
+  // ---------------------------------------------------------------
+  {
+    const { pickScript, demoState, demoImportResult, downloadCompleted } = await fresh()
+    // 脚本要归类的那条「待归类」任务：用**与真源头相同的判据**先找出来。
+    // 这样「脚本算出的集数」和「真源头算出的集数」就是同一条任务的同一份数据。
+    const pending = demoState.downloads.find((d) => !d.animeId && downloadCompleted(d.state))
+    // 在**副本**上跑真 demoImportResult 求「应登记的集数」——副本不会碰到 demoState，
+    // 脚本稍后看到的 state 完全不受影响（真源头会给它置 imported=true，那是它的副作用，别去惊动）。
+    const expected = demoImportResult({ ...pending, animeId: demoState.animes[0].id, imported: false })
+
+    const script = pickScript('把没归类的合集归一下')
+    const clsTool = (script.tools ?? []).find((t) => t.name === 'classifyDownload')
+
+    check(
+      '归类脚本汇报的「已登记 N 集」就是真 demoImportResult 的原话（集数被换成写死的数就会红）',
+      !!expected &&
+        !!clsTool &&
+        clsTool.result === expected.message &&
+        script.after === expected.message,
+      '真源头 demoImportResult = ' +
+        JSON.stringify(expected && expected.message) +
+        ' / 脚本 after = ' +
+        JSON.stringify(script.after) +
+        ' / classifyDownload.result = ' +
+        JSON.stringify(clsTool && clsTool.result),
+    )
+    check(
+      '脚本里的集数 == 真 demoImportResult 的 importedEpisodes（数据值，照字面比也不冤）',
+      !!expected &&
+        expected.importedEpisodes > 0 &&
+        String(script.after).includes(String(expected.importedEpisodes)) &&
+        !!clsTool &&
+        String(clsTool.result).includes(String(expected.importedEpisodes)),
+      '真源头 importedEpisodes = ' +
+        (expected && expected.importedEpisodes) +
+        ' / 脚本 after = ' +
+        JSON.stringify(script.after),
+    )
+  }
+
+  // ---------------------------------------------------------------
+  console.log('场景 9：「下完没」看 state 不看 progress')
+  // ---------------------------------------------------------------
+  {
+    const { pickScript, demoState } = await fresh()
+    const original = demoState.downloads
+    // 造出演示数据区分不开、现实里却真实存在的形态：种子因为「有文件没勾选」卡在 0.99x，
+    // 但 state 已经是 uploading —— 真后端认它「下完了」，前端若用 progress>=1 判就永远点不到「归类」。
+    const stuck = {
+      ...original[0],
+      id: 9001,
+      torrentHash: 'b'.repeat(40),
+      name: '[测试] 卡在 0.99 的合集 [01-03][简体][1080P][MP4]',
+      animeId: null,
+      progress: 0.99,
+      state: 'uploading',
+      stateText: '做种中',
+      imported: false,
+    }
+    // 插到最前面，保证 find 先看见它 —— 否则第 6 条老数据会替它顶包，区分不出判据用错。
+    demoState.downloads = [stuck, ...original]
+
+    const script = pickScript('把没归类的合集归一下')
+    const picked = (script.tools ?? []).find((t) => t.name === 'classifyDownload')
+    check(
+      'state 已下完、progress 却远不到 1 的任务，照样被当成「待归类」候选（判据必须是 downloadCompleted，不是 progress>=1）',
+      !!picked && picked.args.torrentHash === stuck.torrentHash,
+      '期望挑中 = ' +
+        stuck.torrentHash +
+        ' / 实际 = ' +
+        JSON.stringify(picked && picked.args.torrentHash),
+    )
+
+    demoState.downloads = original
+  }
+
+  // ---------------------------------------------------------------
+  console.log('场景 10：下载列表为空时的删除脚本')
+  // ---------------------------------------------------------------
+  {
+    const { pickScript, demoState } = await fresh()
+    const original = demoState.downloads
+    demoState.downloads = []
+
+    const script = pickScript('把那个合集删了')
+    const names = (script.tools ?? []).map((t) => t.name)
+    check(
+      '下载列表为空时，删除脚本不带确认卡片、也不含 deleteDownload 工具（不能给一张删不掉的确认卡）',
+      !script.confirm && !names.includes('deleteDownload'),
+      'confirm = ' + JSON.stringify(script.confirm) + ' / 工具 = ' + JSON.stringify(names),
+    )
+
+    demoState.downloads = original
   }
 } finally {
   rmSync(workdir, { recursive: true, force: true })
