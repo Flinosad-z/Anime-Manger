@@ -81,7 +81,31 @@ async function confirmDelete(deleteFiles: boolean) {
     ui.toast.success(deleteFiles ? '任务与文件已删除' : '任务已从列表移除')
     deleteTarget.value = null
   } catch (error) {
-    ui.toast.error('删除失败', describeError(error))
+    // 失败时弹窗**不关**（下面只在成功分支里置 null），那个出口就摆在旁边。
+    // 不提一句的话，用户碰到 qBittorrent 连不上只会一遍遍点同一个按钮
+    ui.toast.error('删除失败', `${describeError(error)}如果 qBittorrent 一时连不上，可用下面的「只从列表移除」。`)
+  } finally {
+    deleting.value = false
+  }
+}
+
+/**
+ * 只清本地记录，完全不碰 qBittorrent。
+ *
+ * 刻意做成一个要用户自己点的独立动作，而不是「删除失败就自动退化成它」——
+ * 那样任务会从页面上消失，用户以为删掉了，qBittorrent 里其实还在，
+ * 正是这次要修的那个谎。代价（文件仍在磁盘上、本地记录没了）必须由用户当面认下。
+ */
+async function confirmForget() {
+  const task = deleteTarget.value
+  if (!task) return
+  deleting.value = true
+  try {
+    await downloads.forget(task.torrentHash)
+    ui.toast.success('已从列表移除', 'qBittorrent 里的任务和磁盘上的文件都没有被改动。')
+    deleteTarget.value = null
+  } catch (error) {
+    ui.toast.error('移除失败', describeError(error))
   } finally {
     deleting.value = false
   }
@@ -191,7 +215,7 @@ async function confirmDelete(deleteFiles: boolean) {
       @classified="onClassified"
     />
 
-    <!-- 删除确认：两个不同后果的动作分开写清楚 -->
+    <!-- 删除确认：三种不同后果的动作，按「动不动 qBittorrent」分开写清楚 -->
     <AppModal
       :open="Boolean(deleteTarget)"
       title="删除下载任务"
@@ -206,6 +230,22 @@ async function confirmDelete(deleteFiles: boolean) {
       <p v-if="deleteTarget?.contentPath" class="delete-path">
         {{ deleteTarget.contentPath }}
       </p>
+
+      <!--
+        第三个出口，和上面两个动作的后果完全不同，所以刻意不跟它们挤在同一排主按钮里：
+        「删除」是去动 qBittorrent，「只从列表移除」是放弃 qBittorrent、只收拾自己的记录。
+        做成排在一起的三个按钮，用户会以为它们只是删得干不干净的区别。
+      -->
+      <div class="delete-escape">
+        <button class="escape-btn" type="button" :disabled="deleting" @click="confirmForget">
+          <AppIcon name="list" :size="13" />
+          只从列表移除
+        </button>
+        <span class="escape-hint">
+          给 qBittorrent 连不上时用的：只会清掉这里的记录，
+          <strong>不碰 qBittorrent</strong>，磁盘上的文件也原样保留。
+        </span>
+      </div>
 
       <template #footer>
         <button class="btn btn-ghost" type="button" @click="deleteTarget = null">取消</button>
@@ -311,6 +351,54 @@ async function confirmDelete(deleteFiles: boolean) {
   font-size: var(--fs-xs);
   color: var(--text-muted);
   word-break: break-all;
+}
+
+/* 第三个出口：与上面两个动作分开放，免得看起来只是「删得干不干净」的区别 */
+.delete-escape {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin-top: var(--sp-5);
+  padding-top: var(--sp-4);
+  border-top: 1px dashed var(--border);
+}
+
+.escape-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 28px;
+  padding: 0 var(--sp-3);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.escape-btn:hover:not(:disabled) {
+  background: var(--bg-sunken);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.escape-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.escape-hint {
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--text-muted);
+}
+
+.escape-hint strong {
+  color: var(--text-secondary);
+  font-weight: 600;
 }
 
 .dot-sep {

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { aiApi, describeError, streamSSE, toChatMessages } from '@/api'
 import type { AiStreamEvent, ChatMessage, ToolStep } from '@/api/types'
 
@@ -105,6 +105,9 @@ export const useChatStore = defineStore('chat', () => {
     }
     if (running && event.result !== undefined) {
       running.status = 'done'
+      // 文案也要跟着翻。界面（ToolStepList）同时画 step.label 和一个状态角标，
+      // 只改 status 的话会变成「正在搜索 mikan 资源」配一个「✓ 完成」，自相矛盾。
+      running.label = metaOf(event.name).done
       running.result = event.result
       return
     }
@@ -133,14 +136,23 @@ export const useChatStore = defineStore('chat', () => {
       createdAt: Date.now(),
     })
 
-    const reply: ChatMessage = {
+    // 必须是 reactive 的，不能是裸对象。
+    //
+    // messages 是 ref([])，push 进去的东西如果是裸对象，而调用方还留着这个引用直接改它
+    // （下面 applyEvent 干的正是这件事），那改动就绕过了代理的 set 拦截器 —— Vue 一次
+    // 更新通知都收不到。表现是：数据和工具步骤全都正确地进了 store，界面上却一直空白，
+    // 直到整页刷新 —— 因为 loadHistory 是 `messages.value = [...]` 整个数组替换，
+    // 会重新挂载，看起来「刷新一下就好了」。
+    //
+    // 包成 reactive 之后，content 的增量、steps 以及每个步骤的 status/label 才真正接上渲染。
+    const reply = reactive<ChatMessage>({
       id: newId('assistant'),
       role: 'assistant',
       content: '',
       steps: [],
       createdAt: Date.now(),
       streaming: true,
-    }
+    })
     messages.value.push(reply)
     streaming.value = true
     controller = new AbortController()

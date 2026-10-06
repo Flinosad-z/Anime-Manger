@@ -9,8 +9,10 @@ import { useDownloadStore } from '@/stores/downloads'
 const downloads = useDownloadStore()
 
 onMounted(() => {
-  // 侧栏的下载数量角标需要全局轮询，页面切换不中断
-  downloads.startPolling()
+  // 只查这一次：把侧栏「下载管理」的角标先填上，同时让 store 知道当前有没有任务在下载。
+  // 之后要不要继续轮询由 store 自己判断 —— 真有任务在下载它会每 3 秒转一次，
+  // 空闲时一次请求都不发。这里以前挂的是常驻轮询，不管你停在哪个页面每分钟都查 20 次。
+  void downloads.refresh(true)
 })
 </script>
 

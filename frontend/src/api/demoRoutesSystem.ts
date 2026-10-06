@@ -120,7 +120,12 @@ export const systemRoutes: DemoRoute[] = [
     /^\/system\/config$/,
     () =>
       ok({
-        mikan: { 'primary-domain': 'https://mikanani.me', 'fallback-domain': 'https://mikanime.tv' },
+        mikan: {
+          'primary-domain': 'https://mikanani.me',
+          'fallback-domain': 'https://mikanime.tv',
+          // 与真后端的形状保持一致：mikan 分组也有 proxy（见 SystemConfigDTO.Mikan）
+          proxy: 'http://127.0.0.1:7890',
+        },
         qbittorrent: {
           url: 'http://127.0.0.1:8081',
           username: 'admin',

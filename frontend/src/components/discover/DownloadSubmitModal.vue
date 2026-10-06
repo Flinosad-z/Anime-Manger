@@ -5,12 +5,14 @@ import AppModal from '@/components/ui/AppModal.vue'
 import { animeApi, describeError, resourceApi } from '@/api'
 import type { Anime, Resource } from '@/api/types'
 import { useUiStore } from '@/stores/ui'
+import { useDownloadStore } from '@/stores/downloads'
 
 /** 提交下载：可选关联番剧，方便下载完成后自动登记到剧集表 */
 const props = defineProps<{ open: boolean; resource: Resource | null }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'submitted', hash: string): void }>()
 
 const ui = useUiStore()
+const downloads = useDownloadStore()
 const animes = ref<Anime[]>([])
 const animeId = ref<number | null>(null)
 const episodeNo = ref<number | null>(null)
@@ -46,6 +48,9 @@ async function submit() {
       savePath: savePath.value || null,
     })
     ui.toast.success(result.message || '已提交到 qBittorrent', props.resource.subgroup ?? undefined)
+    // 拉一次任务列表，好让 store 知道「有新任务开始了」——轮询只在有任务在下载时才转，
+    // 少了这一步，从发现页提交完，侧栏那个角标要等到下次打开下载页才会亮
+    void downloads.refresh(true)
     emit('submitted', result.torrentHash)
     emit('close')
   } catch (error) {

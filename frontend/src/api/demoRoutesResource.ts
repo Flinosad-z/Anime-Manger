@@ -125,6 +125,16 @@ export const resourceRoutes: DemoRoute[] = [
       return ok(true)
     },
   ],
+  // 只清本地记录。演示模式里没有「qBittorrent 删不掉」这回事，
+  // 但这条路由必须存在 —— 否则真环境走这条路时，演示模式会答「未实现该接口」
+  [
+    'POST',
+    /^\/downloads\/([a-fA-F0-9]{6,})\/forget$/,
+    ({ params }) => {
+      demoState.downloads = demoState.downloads.filter((d) => d.torrentHash !== params[0])
+      return ok(true)
+    },
+  ],
 ]
 
 /* ============================================================
