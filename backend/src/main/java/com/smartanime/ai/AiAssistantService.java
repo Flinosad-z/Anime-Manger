@@ -2,10 +2,15 @@ package com.smartanime.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartanime.common.BizException;
 import com.smartanime.dto.AiChatRequest;
 import com.smartanime.dto.AiFilterRequest;
 import com.smartanime.dto.AiFilterResult;
+import com.smartanime.dto.AiHistoryDTO;
 import com.smartanime.dto.AiMessageDTO;
+import com.smartanime.dto.ConfirmResultDTO;
+import com.smartanime.dto.PendingConfirmDTO;
+import com.smartanime.service.DownloadService;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -113,6 +118,7 @@ public class AiAssistantService {
     private final ObjectMapper objectMapper;
     private final FilterTextParser filterTextParser;
     private final PendingActionService pendingActionService;
+    private final DownloadService downloadService;
 
     private ChatClient chatClient;
     private ChatClient filterChatClient;
@@ -323,11 +329,67 @@ public class AiAssistantService {
         return value == null ? "" : value.trim();
     }
 
-    /** 历史消息，对应 GET /api/ai/history/{conversationId} */
-    public List<AiMessageDTO> history(String conversationId) {
-        return chatMemory.get(conversationId).stream()
-                .map(this::toDto)
+    /**
+     * 执行或取消一个待确认动作，对应 POST /api/ai/confirmations/{id}。
+     *
+     * <p><b>参数一律取自登记时存下来的那一份</b>，请求里只有 approve ——
+     * 用户点的是「确认删除《A》」那张卡，被删的东西不能由请求决定。</p>
+     *
+     * <p>删除的成败沿用 DownloadService 那套「回查 qBittorrent 才算成功」的语义与原文案，
+     * 这里不做第二套判断：失败时把原文抛出去，卡片上显示的就是后台真正遇到的问题。</p>
+     */
+    public ConfirmResultDTO confirm(String id, boolean approve) {
+        PendingAction pending = pendingActionService.take(id).orElse(null);
+        if (pending == null) {
+            throw BizException.notFound("这条确认已经失效了（可能已经处理过，或者超过了 10 分钟）。"
+                    + "请让助手重新执行一次。");
+        }
+        if (!approve) {
+            return ConfirmResultDTO.of(true, "已取消，什么都没有改动。");
+        }
+        try {
+            return execute(pending);
+        } catch (RuntimeException e) {
+            // 失败就把动作放回去，用户能直接再点一次，而不是只能重新跟助手说一遍
+            pendingActionService.restore(pending);
+            throw e;
+        }
+    }
+
+    private ConfirmResultDTO execute(PendingAction pending) {
+        if (!"deleteDownload".equals(pending.action())) {
+            throw new BizException("这个待确认动作不知道该怎么执行：" + pending.action());
+        }
+        String hash = String.valueOf(pending.params().get("torrentHash"));
+        boolean deleteFiles = Boolean.TRUE.equals(pending.params().get("deleteFiles"));
+        downloadService.delete(hash, deleteFiles);
+        return ConfirmResultDTO.of(true, deleteFiles
+                ? "已删除该下载任务，并删除了磁盘文件。"
+                : "已删除该下载任务，磁盘文件保留。");
+    }
+
+    /** 某个会话里还没过期的待确认动作，刷新页面后靠它把卡片补回来 */
+    public List<PendingConfirmDTO> pendingConfirms(String conversationId) {
+        return pendingActionService.listAlive(conversationId).stream()
+                .map(this::toPendingDto)
                 .toList();
+    }
+
+    private PendingConfirmDTO toPendingDto(PendingAction pending) {
+        PendingConfirmDTO dto = new PendingConfirmDTO();
+        dto.setId(pending.id());
+        dto.setAction(pending.action());
+        dto.setSummary(pending.summary());
+        dto.setExpiresAt(pending.expiresAt());
+        return dto;
+    }
+
+    /** 历史消息，对应 GET /api/ai/history/{conversationId} */
+    public AiHistoryDTO history(String conversationId) {
+        AiHistoryDTO dto = new AiHistoryDTO();
+        dto.setMessages(chatMemory.get(conversationId).stream().map(this::toDto).toList());
+        dto.setPendingConfirms(pendingConfirms(conversationId));
+        return dto;
     }
 
     /** 清空会话，对应 DELETE /api/ai/history/{conversationId} */

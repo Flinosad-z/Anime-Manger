@@ -5,7 +5,9 @@ import com.smartanime.common.R;
 import com.smartanime.dto.AiChatRequest;
 import com.smartanime.dto.AiFilterRequest;
 import com.smartanime.dto.AiFilterResult;
-import com.smartanime.dto.AiMessageDTO;
+import com.smartanime.dto.AiHistoryDTO;
+import com.smartanime.dto.ConfirmRequest;
+import com.smartanime.dto.ConfirmResultDTO;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -17,8 +19,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-
-import java.util.List;
 
 /**
  * AI 助手接口，对应规格文档 4.7。
@@ -50,8 +50,14 @@ public class AiController {
         return R.ok(aiAssistantService.parseFilter(request));
     }
 
+    @PostMapping("/confirmations/{id}")
+    public R<ConfirmResultDTO> confirm(@PathVariable String id,
+                                       @Valid @RequestBody ConfirmRequest request) {
+        return R.ok(aiAssistantService.confirm(id, request.isApprove()));
+    }
+
     @GetMapping("/history/{conversationId}")
-    public R<List<AiMessageDTO>> history(@PathVariable String conversationId) {
+    public R<AiHistoryDTO> history(@PathVariable String conversationId) {
         return R.ok(aiAssistantService.history(conversationId));
     }
 

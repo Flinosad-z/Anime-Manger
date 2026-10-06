@@ -1,6 +1,7 @@
 package com.smartanime.ai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartanime.service.DownloadService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
@@ -25,7 +26,8 @@ class AiAssistantConfirmEventTest {
     private final PendingActionService pendingActionService = new PendingActionService();
     private final AiAssistantService service = new AiAssistantService(
             mock(ChatClient.Builder.class), mock(ChatMemory.class), mock(AnimeTools.class),
-            new ObjectMapper(), mock(FilterTextParser.class), pendingActionService);
+            new ObjectMapper(), mock(FilterTextParser.class), pendingActionService,
+            mock(DownloadService.class));
 
     private List<Map<String, Object>> drain(String conversationId) {
         List<Map<String, Object>> events = new ArrayList<>();
