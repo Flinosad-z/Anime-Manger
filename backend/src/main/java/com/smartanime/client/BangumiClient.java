@@ -8,8 +8,6 @@ import com.smartanime.dto.BangumiSubject;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.net.InetSocketAddress;
-import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -42,26 +40,10 @@ public class BangumiClient {
     public BangumiClient(AppProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
         this.objectMapper = objectMapper;
-        this.httpClient = buildHttpClient(properties.getBangumi());
-    }
-
-    /** 代理是启动期一次性读取的：运行中改代理需要重启，这个取舍换来了每条请求都不用重复建连 */
-    private HttpClient buildHttpClient(AppProperties.Bangumi config) {
-        HttpClient.Builder builder = HttpClient.newBuilder()
-                .connectTimeout(config.getTimeout())
-                .followRedirects(HttpClient.Redirect.NORMAL);
-        String proxy = config.getProxy();
-        if (proxy != null && !proxy.isBlank()) {
-            try {
-                URI uri = URI.create(proxy.trim());
-                int port = uri.getPort() > 0 ? uri.getPort() : 7890;
-                builder.proxy(ProxySelector.of(new InetSocketAddress(uri.getHost(), port)));
-                log.info("Bangumi 走代理：{}:{}", uri.getHost(), port);
-            } catch (Exception e) {
-                log.warn("app.bangumi.proxy 解析失败，将直连：{}", proxy);
-            }
-        }
-        return builder.build();
+        // 代理是启动期一次性读取的：运行中改代理需要重启，这个取舍换来了每条请求都不用重复建连。
+        // 解析规则（缺端口默认 7890、写错退化成直连）与 Mikan 共用 HttpClients 里那一份
+        this.httpClient = HttpClients.build(
+                properties.getBangumi().getTimeout(), properties.getBangumi().getProxy(), "Bangumi");
     }
 
     /** 条目详情；失败返回 empty */

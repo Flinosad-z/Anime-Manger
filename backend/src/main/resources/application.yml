@@ -77,6 +77,12 @@ app:
     fallback-domain: https://mikanime.tv
     user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
     timeout: 15s
+    # 代理地址，留空则直连。用 Clash 这类工具访问 mikan 时要填，例如 http://127.0.0.1:7890。
+    #
+    # 别指望 Clash 的「系统代理」：那只对浏览器生效，Java 默认不使用系统代理。
+    # 后端会因此直连、走被污染的系统解析器，表现成 TLS 握手失败或连接超时，
+    # 而同一个地址在浏览器里完全正常。只写 IP 不写端口时按 7890（Clash 的 mixed 端口）处理。
+    proxy: ""
     # 个人 RSS token（mikan 个人订阅页可获取），留空则跳过 MyBangumi 订阅
     rss-token: ""
 

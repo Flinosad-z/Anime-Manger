@@ -189,6 +189,7 @@ public class SystemService {
         SystemConfigDTO.Mikan mikan = dto.getMikan();
         mikan.setPrimaryDomain(properties.getMikan().getPrimaryDomain());
         mikan.setFallbackDomain(properties.getMikan().getFallbackDomain());
+        mikan.setProxy(properties.getMikan().getProxy());
         mikan.setRssToken(mask(properties.getMikan().getRssToken()));
 
         SystemConfigDTO.Qbittorrent qbittorrent = dto.getQbittorrent();

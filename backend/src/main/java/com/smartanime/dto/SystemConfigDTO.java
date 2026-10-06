@@ -38,6 +38,14 @@ public class SystemConfigDTO implements Serializable {
         private String primaryDomain;
         @JsonProperty("fallback-domain")
         private String fallbackDomain;
+        /**
+         * 代理地址，留空表示直连。
+         *
+         * <p>必须回显：这是「后端连不上 mikan」时唯一要查的一项，而它又是用户自己配的 ——
+         * 设置页看不到它，用户就只能去翻配置文件才能确认自己填没填对。
+         * 不是密钥（就是个本地地址），与 Bangumi 的 proxy 一样不打码。</p>
+         */
+        private String proxy;
         @JsonProperty("rss-token")
         private String rssToken;
     }

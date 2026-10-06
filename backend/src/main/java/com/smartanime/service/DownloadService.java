@@ -64,6 +64,17 @@ public class DownloadService {
     /** qBittorrent 用 8640000（100 天）表示「预计时间无限」，直接透传会让前端显示成 100 天 */
     private static final long ETA_INFINITY_THRESHOLD = 7 * 24 * 3600L;
 
+    /**
+     * 删除后回查确认的尝试次数与间隔。
+     *
+     * <p>qBittorrent 的删除是同步把种子从会话里移除的，正常情况下第一次回查就查不到；
+     * 多试两次只是为了挡住时序抖动，避免把「已经删掉了」误报成失败——
+     * 那同样是在说假话，而且会让用户以为任务还在 qBittorrent 里。</p>
+     */
+    private static final int CONFIRM_ATTEMPTS = 3;
+
+    private static final long CONFIRM_INTERVAL_MS = 200;
+
     private final QBittorrentClient qbittorrentClient;
     private final DownloadTaskMapper downloadTaskMapper;
     private final ResourceService resourceService;
@@ -248,25 +259,110 @@ public class DownloadService {
         }
     }
 
+    /**
+     * 删除下载任务：先从 qBittorrent 删，<b>确认删掉了</b>才清理本地记录。
+     *
+     * <p>以前这里把 qBittorrent 抛出的异常整个吃掉，然后照样删掉本地记录并返回成功。
+     * 而下载页的列表是从数据库读的，库里那行一没、页面上任务就消失了 ——
+     * 于是出现「页面说删干净了，qBittorrent 里任务还在、文件也还在」，
+     * 并且那条记录再也不会被任何地方管理到，成了孤儿。异常被吞掉还顺带销毁了唯一的证据，
+     * 用户除了「它没删掉」之外什么也判断不出来。</p>
+     *
+     * <p>现在的判据是回查，不是响应码：删除接口不报错不等于删掉了 ——
+     * qBittorrent 遇到它不认识的 hash 会静默忽略并返回 200，这种情况只有回查能发现。
+     * 确认不了（qBittorrent 连不上）同样按失败处理，因为「不知道」不能报成「成功」。</p>
+     *
+     * <p>唯一仍然宽容的情况，是回查确认任务本来就不在 qBittorrent 里：
+     * 用户的本意「让这条记录消失」已经达成，不该因为一句报错卡住他。</p>
+     *
+     * @param deleteFiles 是否同时删除已下载的文件。默认 false ——
+     *                    误删种子只是重新下载，误删下好的几十 GB 视频是不可逆的
+     */
     @Transactional
     public void delete(String hash, boolean deleteFiles) {
-        DownloadTask task = downloadTaskMapper.selectOne(new LambdaQueryWrapper<DownloadTask>()
-                .eq(DownloadTask::getInfohash, hash.toLowerCase(Locale.ROOT))
-                .last("LIMIT 1"));
-        try {
-            qbittorrentClient.deleteTorrents(List.of(hash), deleteFiles);
-        } catch (Exception e) {
-            // qBittorrent 里已经没有这个种子时删除会失败，但用户的本意是「让这条记录消失」，
-            // 所以记日志继续清理本地记录，不要因此卡住用户
-            log.warn("从 qBittorrent 删除任务失败（继续清理本地记录）：{}", e.getMessage());
-        }
+        DownloadTask task = findTask(hash);
+        deleteFromQbittorrentOrThrow(hash, deleteFiles);
         if (deleteFiles) {
-            // 文件真的被删了，对应剧集必须回到 MISSING，否则点播放会报「文件不存在」
+            // 走到这里说明文件确实被删了，对应剧集必须回到 MISSING，否则点播放会报「文件不存在」
             markEpisodesMissing(hash);
         }
         if (task != null) {
             downloadTaskMapper.deleteById(task.getId());
         }
+    }
+
+    /**
+     * 只清掉本地记录，完全不碰 qBittorrent。
+     *
+     * <p>给「qBittorrent 已经不可用」（卸载了、换机器了、长期连不上）留的出口：
+     * 那种情况下上面的删除会一直如实报失败，记录会永远留在下载页上。</p>
+     *
+     * <p>它 <b>不会</b> 动剧集状态：文件还在磁盘上，把剧集标成 MISSING 会让点播放报
+     * 「文件不存在」，而文件其实好好的。</p>
+     */
+    @Transactional
+    public void forget(String hash) {
+        DownloadTask task = findTask(hash);
+        if (task == null) {
+            throw BizException.notFound("下载任务不存在：" + hash);
+        }
+        log.info("只清本地记录，不触碰 qBittorrent：{}", hash);
+        downloadTaskMapper.deleteById(task.getId());
+    }
+
+    /**
+     * 从 qBittorrent 删除并回查确认；没有确认到「任务已消失」就抛业务异常。
+     *
+     * <p>删除请求本身报错不代表没删掉（任务本来就不在时也会报错），所以无论请求成功与否
+     * 都回查一次，让实际状态说话，而不是让响应码说话。</p>
+     */
+    private void deleteFromQbittorrentOrThrow(String hash, boolean deleteFiles) {
+        String requestError = null;
+        try {
+            qbittorrentClient.deleteTorrents(List.of(hash), deleteFiles);
+        } catch (Exception e) {
+            requestError = e.getMessage();
+            log.warn("从 qBittorrent 删除任务时报错，接下来回查确认是否真的删掉了：{}：{}", hash, requestError);
+        }
+        for (int attempt = 1; attempt <= CONFIRM_ATTEMPTS; attempt++) {
+            List<QbTorrent> remaining;
+            try {
+                remaining = qbittorrentClient.listTorrents(hash);
+            } catch (Exception e) {
+                // 不知道就说不知道。这里若报成「任务仍然存在」是编事实，
+                // 用户会去 qBittorrent 里找一个可能已经不存在的任务
+                throw BizException.external("无法确认 qBittorrent 里的任务是否已删除："
+                        + e.getMessage() + "。本地记录已保留，可等 qBittorrent 恢复后再试一次。");
+            }
+            if (remaining == null || remaining.isEmpty()) {
+                return;
+            }
+            if (attempt < CONFIRM_ATTEMPTS) {
+                sleepQuietly(CONFIRM_INTERVAL_MS);
+            }
+        }
+        if (requestError != null) {
+            throw BizException.external("从 qBittorrent 删除任务失败：" + requestError
+                    + "。任务在 qBittorrent 里仍然存在，本地记录已保留。");
+        }
+        throw BizException.external("qBittorrent 没有真正删除这个任务（回查时它仍然存在）。"
+                + "本地记录已保留。");
+    }
+
+    /** 回查之间短暂等待；被打断就按「还在」继续判断，不吞掉中断标志 */
+    private void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 按 hash 查本地任务记录；查不到返回 null，由调用方决定是宽容还是报错 */
+    private DownloadTask findTask(String hash) {
+        return downloadTaskMapper.selectOne(new LambdaQueryWrapper<DownloadTask>()
+                .eq(DownloadTask::getInfohash, hash.toLowerCase(Locale.ROOT))
+                .last("LIMIT 1"));
     }
 
     // ------------------------------------------------------------------
@@ -534,9 +630,7 @@ public class DownloadService {
     // ------------------------------------------------------------------
 
     private DownloadTask getOrThrow(String hash) {
-        DownloadTask task = downloadTaskMapper.selectOne(new LambdaQueryWrapper<DownloadTask>()
-                .eq(DownloadTask::getInfohash, hash.toLowerCase(Locale.ROOT))
-                .last("LIMIT 1"));
+        DownloadTask task = findTask(hash);
         if (task == null) {
             throw BizException.notFound("下载任务不存在：" + hash);
         }

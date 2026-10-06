@@ -38,6 +38,9 @@ app:
     # 主站被墙时自动降级到 fallback-domain
     primary-domain: https://mikanani.me
     fallback-domain: https://mikanime.tv
+    # 用 Clash 这类工具访问 mikan 时填上，例如 http://127.0.0.1:7890；留空则直连。
+    # Clash 的「系统代理」只对浏览器生效，Java 默认不用它，不填这里后端会连不上 mikan。
+    proxy: ""
     # 可选：登录 mikan 后从个人订阅页复制的 RSS token
     rss-token: ""
 

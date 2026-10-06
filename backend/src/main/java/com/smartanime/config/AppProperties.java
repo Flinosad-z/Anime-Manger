@@ -34,6 +34,14 @@ public class AppProperties {
                 + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
         /** 单次请求超时 */
         private Duration timeout = Duration.ofSeconds(15);
+        /**
+         * 代理地址，如 http://127.0.0.1:7890；留空则直连。
+         *
+         * <p>用 Clash 这类工具访问 mikan 时必须填：Clash 的「系统代理」只对浏览器生效，
+         * Java 默认不使用系统代理，后端会直连、走被污染的系统解析器，
+         * 表现成 TLS 握手失败或连接超时，而浏览器一切正常。</p>
+         */
+        private String proxy = "";
         /** 个人 RSS token，用于 /RSS/MyBangumi */
         private String rssToken = "";
     }

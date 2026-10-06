@@ -11,11 +11,13 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.nodes.Entities;
 import org.jsoup.select.Elements;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
+import javax.net.ssl.SSLException;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.StringReader;
@@ -25,6 +27,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.CertificateException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -71,16 +74,44 @@ public class MikanClient {
             "星期一", 1, "星期二", 2, "星期三", 3, "星期四", 4,
             "星期五", 5, "星期六", 6, "星期日", 7, "星期天", 7, "每週一", 1);
 
+    /**
+     * 建立连接的等待上限。
+     *
+     * <p>与 {@code app.mikan.timeout}（单次请求的读取上限）是两件事，不要合并：
+     * 连接一直建不起来要尽早失败、好去试下一个域名；而连接已经建好之后，
+     * 慢一点的响应应该给足时间。</p>
+     */
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+
     private final AppProperties properties;
     private final HttpClient httpClient;
 
+    /**
+     * Spring 走这一个。
+     *
+     * <p>{@code @Autowired} 不是多余的点缀：类上还有下面那个双参构造函数，
+     * 而 Spring 只在「构造函数唯一」时才隐式选用它，否则必须由 {@code @Autowired} 明确指定 ——
+     * 少了这个标注，Spring 会转去找无参构造函数并报 {@code No default constructor found}，
+     * 应用直接启动失败（2026-10-04 真发生过一次）。</p>
+     *
+     * <p>「要不要走代理」由 {@link HttpClients} 按 {@code app.mikan.proxy} 决定，
+     * 与 Bangumi 共用同一份规则。</p>
+     */
+    @Autowired
     public MikanClient(AppProperties properties) {
+        this(properties, HttpClients.build(CONNECT_TIMEOUT, properties.getMikan().getProxy(), "mikan"));
+    }
+
+    /**
+     * 供测试注入假客户端用。
+     *
+     * <p>留着这个口子是为了能验证「证书失败最终有没有带着正确的提示传出去」——
+     * 只测 {@link #describeRequestFailure} 是测不到这件事的，
+     * 而「逻辑写对了却没接进调用链」正是这个项目栽过跟头的地方。</p>
+     */
+    MikanClient(AppProperties properties, HttpClient httpClient) {
         this.properties = properties;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                // 跟随 302：mikan 的 /Download/ 会跳转到实际文件地址
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
+        this.httpClient = httpClient;
     }
 
     // ------------------------------------------------------------------
@@ -443,6 +474,87 @@ public class MikanClient {
     private record Fetched(byte[] body, String baseUrl) {
     }
 
+    /**
+     * 把请求失败翻译成一句能照着做的提示。
+     *
+     * <p>2026-10-04 用户报「发现资源」报错，提示是
+     * {@code mikan 请求异常：https://mikanime.tv/RSS/Search?…：(certificate_unknown)
+     * PKIX path building failed}，而同一个地址在浏览器里抓得好好的。实测下来真相是
+     * <b>本机网络的 DNS 把 mikan 的域名污染了</b>：系统解析器把 {@code mikanime.tv} 指到九个
+     * 与该站无关的 IP，其中一个出示的是自签名证书（SAN 只有 localhost / 127.0.0.1），
+     * 请求它会被 302 到 m.baidu.com；换成加密 DNS 问同一个域名，拿到的才是 Cloudflare 的真实地址，
+     * 直连过去返回 200 和完整 RSS。浏览器多半开着「安全 DNS」，绕过了被污染的解析器。</p>
+     *
+     * <p>也就是说这跟 mikan 没关系，可原来那句「mikan 请求异常」加上一串 PKIX 的内部信息，
+     * 会让人去查 mikan 或者查程序 —— 又一个「提示把人指错方向」。证书这类失败单独说清楚。</p>
+     */
+    /**
+     * 「本机浏览器能打开、后端却打不开」时最该先查的两件事，两种失败都要说。
+     *
+     * <p>写成常量是因为它们是同一批反复出现的坑，散在两条分支里早晚会各说各的。</p>
+     */
+    private static final String DNS_POISON_HINT =
+            "本机 DNS 可能被污染：对比 `nslookup mikanime.tv` 与 `nslookup mikanime.tv 223.5.5.5`，"
+                    + "两次结果不一致就是它";
+
+    private static final String PROXY_HINT =
+            "若你平时靠 Clash 之类的工具访问 mikan，请检查 `app.mikan.proxy` 有没有配上代理地址"
+                    + "（例如 http://127.0.0.1:7890）——那类工具的「系统代理」只对浏览器生效，"
+                    + "Java 默认不使用系统代理，所以浏览器能打开并不代表后端能打开";
+
+    static String describeRequestFailure(String url, Exception error) {
+        String reason = reasonOf(error);
+        if (looksLikeCertificateFailure(error)) {
+            return "mikan 请求失败：" + url + " —— TLS 握手失败，对方出示的证书不受信任。"
+                    + "这多半不是 mikan 的问题，而是本机网络把这个域名解析到了别的服务器"
+                    + "（那边拿不出 mikan 的证书），也可能是有软件在做 HTTPS 中间人拦截。"
+                    + "排查方向：① " + DNS_POISON_HINT + "；② " + PROXY_HINT + "；"
+                    + "③ 不要用「关掉证书校验」来绕 —— 那会让中间人劫持静默生效，"
+                    + "你无从知道拿到手的还是不是 mikan 的数据。"
+                    + "（原始错误：" + reason + "）";
+        }
+        // 其余失败照原样报，只在后面附上排查方向：连接超时既可能是域名真的不通，
+        // 也可能是被污染到了黑洞地址上，从异常本身分不出来，所以只给检查办法、不下结论
+        return "mikan 请求异常：" + url + "：" + reason
+                + "。（若同一个地址在浏览器里能打开：" + DNS_POISON_HINT + "；" + PROXY_HINT + "。）";
+    }
+
+    /**
+     * 这次失败是不是「TLS 没能建立起信任」这一类。
+     *
+     * <p>顺着 cause 链找，而不是只看最外层：HttpClient 经常把证书错误裹在别的
+     * {@code IOException} 里，只看外层会漏掉。</p>
+     */
+    private static boolean looksLikeCertificateFailure(Throwable error) {
+        Throwable current = error;
+        // 限个深度，同时用 identity 判断防止自引用的异常链把这里转成死循环
+        for (int depth = 0; current != null && depth < 10; depth++) {
+            if (current instanceof SSLException || current instanceof CertificateException) {
+                return true;
+            }
+            String message = current.getMessage();
+            if (message != null && (message.contains("PKIX path building failed")
+                    || message.contains("unable to find valid certification path")
+                    || message.contains("certificate_unknown"))) {
+                return true;
+            }
+            Throwable next = current.getCause();
+            if (next == current) {
+                break;
+            }
+            current = next;
+        }
+        return false;
+    }
+
+    /** 取一句能看的失败原因；message 可能是 null（ConnectException 就是），直接拼会得到「：null」 */
+    private static String reasonOf(Throwable error) {
+        if (error == null) {
+            return "未知原因";
+        }
+        return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+    }
+
     private String fetchString(String path) {
         return new String(fetchBytes(path).body(), StandardCharsets.UTF_8);
     }
@@ -487,7 +599,7 @@ public class MikanClient {
                 lastError = e;
                 log.warn("mikan 请求失败，尝试下一个域名：{} -> {}", url, e.getMessage());
             } catch (Exception e) {
-                lastError = BizException.external("mikan 请求异常：" + url + "：" + e.getMessage(), e);
+                lastError = BizException.external(describeRequestFailure(url, e), e);
                 // 只打一行、不带堆栈：连接超时是「主域名被墙」的常态表现（见 README），
                 // 属于已被处理的预期情况，而它每次请求都会发生。带堆栈打会让日志被刷满，
                 // 反而盖住真正的问题。堆栈降到 DEBUG，需要排查时调级别即可看到。

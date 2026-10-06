@@ -65,4 +65,21 @@ public class DownloadController {
         downloadService.delete(hash, deleteFiles);
         return R.ok();
     }
+
+    /**
+     * 只清掉本地记录，完全不碰 qBittorrent。
+     *
+     * <p>给「qBittorrent 已经不可用」时留的出口。上面那个删除接口现在会回查确认，
+     * 确认不了就如实报失败并保留记录 —— 那样才诚实，但代价是 qBittorrent 长期不可用时
+     * 这些记录会永远留在下载页上，所以得有一条明确的路可以把它们清掉。</p>
+     *
+     * <p>与删除分开成一个端点而不是加个参数：这两件事的后果完全不同，
+     * 混在一个接口里，前端很容易在「删除失败」时顺手退化成调它，用户根本不会察觉
+     * 自己其实跳过了 qBittorrent。</p>
+     */
+    @PostMapping("/{hash}/forget")
+    public R<Void> forget(@PathVariable String hash) {
+        downloadService.forget(hash);
+        return R.ok();
+    }
 }

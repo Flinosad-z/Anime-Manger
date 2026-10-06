@@ -26,12 +26,15 @@ import java.util.stream.Collectors;
 /**
  * qBittorrent WebUI API v2 客户端。
  *
- * <p>规格文档 5.2 实测出两个必须遵守的坑，本类围绕它们展开：</p>
+ * <p>规格文档 5.2 实测出三个必须遵守的坑，本类围绕它们展开：</p>
  * <ol>
  *   <li><b>Referer 必须有，且必须与请求的 Host 同域同端口</b>，否则一律 403。
  *       所以这里的 Referer 直接取配置的 qbittorrent.url，而不是写死某个域名。</li>
  *   <li><b>登录失败也返回 HTTP 200</b>，必须看响应体：成功是 {@code Ok.}，失败是 {@code Fails.}。
  *       只判状态码会把「密码错误」当成「登录成功」，后面所有请求都 403，问题极难定位。</li>
+ *   <li><b>非 GET/HEAD 请求的参数必须放在 body 里。</b>qBittorrent 只对 GET/HEAD 读 query，
+ *       其余方法一律读 body —— POST 的 query 会被整个忽略，请求体还得声明 Content-Type
+ *       才会被当表单解析。删除种子就栽在这一条上（见 {@link #deleteTorrents}）。</li>
  * </ol>
  *
  * <p>SID 保存在字段里而不是用 CookieManager：WebUI 的会话就是一个 SID，
@@ -46,6 +49,8 @@ public class QBittorrentClient {
     private static final String LOGIN_OK = "Ok.";
     /** 账号或密码不对时，响应体恰好是 "Fails." */
     private static final String LOGIN_FAIL = "Fails.";
+    /** 失败信息里附带的响应体上限，够了就行，不必把整张错误页抄进日志 */
+    private static final int MAX_ERROR_BODY = 200;
 
     private final AppProperties properties;
     private final ObjectMapper objectMapper;
@@ -240,15 +245,28 @@ public class QBittorrentClient {
         });
     }
 
-    /** 删除种子，可选择同时删除已下载的文件 */
+    /**
+     * 删除种子，可选择同时删除已下载的文件。
+     *
+     * <p><b>参数必须放在 body 里，不能拼在 query 上。</b>qBittorrent 的
+     * {@code WebApplication::processAPIRequest} 是按方法取参数的：GET/HEAD 从 query 取，
+     * 其余一切（含 POST）只从 {@code m_request.posts} 取 —— <b>POST 的 query 会被整个忽略</b>。
+     * 所以旧写法（把 {@code hashes}/{@code deleteFiles} 拼在 URL 后面再发空 body）会让
+     * {@code TorrentsController::deleteAction()} 开头的 {@code requireParams({hashes, deleteFiles})}
+     * 一个参数都找不到，回一句 HTTP 400 {@code Missing required parameters}。</p>
+     *
+     * <p>顺带一提，{@code |} 在 URI 的 query 里本来就是非法字符，这条路即使 qBittorrent
+     * 肯读也走不通（发送前就抛 {@code Illegal character in query}）。</p>
+     */
     public void deleteTorrents(List<String> hashes, boolean deleteFiles) {
         if (hashes == null || hashes.isEmpty()) {
             return;
         }
-        String path = "/api/v2/torrents/delete?hashes=" + String.join("|", hashes)
+        String form = "hashes=" + encode(joinHashes(hashes))
                 + "&deleteFiles=" + deleteFiles;
-        HttpResponse<String> response = send("POST", path,
-                HttpRequest.BodyPublishers.noBody(), null);
+        HttpResponse<String> response = send("POST", "/api/v2/torrents/delete",
+                HttpRequest.BodyPublishers.ofString(form, StandardCharsets.UTF_8),
+                "application/x-www-form-urlencoded");
         ensureSuccess(response, "删除种子");
     }
 
@@ -279,9 +297,19 @@ public class QBittorrentClient {
             if (contentType != null) {
                 builder.header("Content-Type", contentType);
             }
-            HttpRequest request = body == null
-                    ? builder.GET().build()
-                    : builder.method(method, body).build();
+            HttpRequest request;
+            if (body == null) {
+                request = builder.GET().build();
+            } else {
+                if (contentType == null || contentType.isBlank()) {
+                    // 带 body 却不声明 Content-Type，qBittorrent 不会把它当表单解析，
+                    // 参数会被静默丢掉，最后表现为一个看不出原因的 400。
+                    // 与其让调用方去猜，不如在发出去之前就失败。
+                    throw BizException.external("qBittorrent 请求缺少 Content-Type（" + method + " " + path
+                            + "）：带 body 的请求必须声明类型，否则参数会被 qBittorrent 丢弃");
+                }
+                request = builder.method(method, body).build();
+            }
             return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (BizException e) {
             throw e;
@@ -327,8 +355,30 @@ public class QBittorrentClient {
     private void ensureSuccess(HttpResponse<?> response, String action) {
         int status = response.statusCode();
         if (status < 200 || status >= 300) {
-            throw BizException.external(action + "失败，qBittorrent 返回 HTTP " + status);
+            throw BizException.external(action + "失败，qBittorrent 返回 HTTP " + status
+                    + describeBody(response));
         }
+    }
+
+    /**
+     * 把响应体接在状态码后面。
+     *
+     * <p>qBittorrent 的 4xx/5xx 常把原因直接写在 body 里 —— 少传了哪个参数、哪条路径不对，
+     * 都写得清清楚楚。丢掉它，就等于把一个能自己解释清楚的问题变成一句没头没尾的「HTTP 400」，
+     * 用户拿着这句话无从下手。2026-10-04 那次删除失败就是这么绕的远路。</p>
+     *
+     * <p>体可能很长（HTML 错误页），所以压成一行并截断；空体就不接，免得留下一个空的「：」尾巴。</p>
+     */
+    private static String describeBody(HttpResponse<?> response) {
+        Object body = response.body();
+        if (!(body instanceof String text) || text.isBlank()) {
+            return "";
+        }
+        String flat = text.trim().replaceAll("\\s+", " ");
+        if (flat.length() > MAX_ERROR_BODY) {
+            flat = flat.substring(0, MAX_ERROR_BODY) + "…";
+        }
+        return "：" + flat;
     }
 
     private <T> T readList(String json, TypeReference<T> typeReference) {

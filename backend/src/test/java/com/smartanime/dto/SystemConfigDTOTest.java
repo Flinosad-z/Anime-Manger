@@ -29,6 +29,7 @@ class SystemConfigDTOTest {
         SystemConfigDTO dto = new SystemConfigDTO();
         dto.getMikan().setPrimaryDomain("https://mikanani.me");
         dto.getMikan().setFallbackDomain("https://mikanime.tv");
+        dto.getMikan().setProxy("http://127.0.0.1:7890");
         dto.getQbittorrent().setSavePath("D:/Anime");
         dto.getPlayer().setPotplayerPath("");
         dto.getBangumi().setTimeout("8s");
@@ -84,5 +85,19 @@ class SystemConfigDTOTest {
 
         assertThat(root.path("bangumi").path("timeout").asText()).isEqualTo("8s");
         assertThat(root.path("ai").path("timeout").asText()).isEqualTo("30s");
+    }
+
+    @Test
+    @DisplayName("mikan 的代理也被回显，用户不必去翻配置文件才能确认自己填没填")
+    void mikanProxyIsExposed() throws Exception {
+        JsonNode root = serialize();
+
+        // 2026-10-04：后端连不上 mikan 而浏览器正常，根因是 Java 不使用系统代理，
+        // 唯一的修法是用户自己往 app.mikan.proxy 里填代理地址。
+        // 这正是「配了没配、填对没填对」最需要被看到的时候，设置页却看不到它的话，
+        // 用户只能去翻 application-local.yml —— 而那个文件本来就是他最容易搞错的地方
+        assertThat(root.path("mikan").path("proxy").asText()).isEqualTo("http://127.0.0.1:7890");
+        // 与 Bangumi 保持一致：代理就是个本地地址，不是密钥，不打码
+        assertThat(root.path("bangumi").has("proxy")).isTrue();
     }
 }
