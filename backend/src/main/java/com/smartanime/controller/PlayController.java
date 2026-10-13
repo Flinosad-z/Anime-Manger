@@ -37,8 +37,15 @@ public class PlayController {
     /**
      * 浏览器播放用的视频流，对应规格 4.5。
      *
-     * <p>这个端点**不套 R 信封** —— 它回的是字节，必须如实给 200 / 206 / 416。
-     * HEAD 由这里自己判定，不依赖容器对 HEAD 的隐式处理（自己判定才能被测试断言到）。</p>
+     * <p>这个端点**不套 R 信封** —— 它回的是字节，必须如实给 200 / 206 / 416。</p>
+     *
+     * <p>HEAD 由这里自己判定：判出 HEAD 时 {@code writeBody=false}，应用层便不写响应体，
+     * 也省掉「为一个 Content-Length 去整读一遍文件」。这件事现在有单测守得到 ——
+     * 见 {@code PlayControllerStreamTest}（那个测试真的经过本控制器发一次 HEAD/GET）。</p>
+     *
+     * <p>不过真环境里 Tomcat 在容器层也会抑制 HEAD 的响应体，所以这条判定在网络上通常
+     * 看不出差别；它**承重的那一半是 GET** —— 去掉这个 {@code !} 会让 GET 一并变成不写体，
+     * 把浏览器/播放器的每个流请求挂死。</p>
      */
     @GetMapping("/stream/{episodeId}")
     public void stream(@PathVariable Long episodeId,
