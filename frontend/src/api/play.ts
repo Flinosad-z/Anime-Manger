@@ -13,8 +13,9 @@ export const playApi = {
   },
 
   /**
-   * 记进度。片长只有是有限正数时才带上，其余一律当「这次没带片长」传 `null`，
-   * 后端便只更新进度、不动片长与已看判定。
+   * 记进度。片长只有是有限正数时才带上，其余一律当「这次没带片长」传 `null` ——
+   * 后端便只更新进度、不动库里已存的片长；那条「进度达到片长 95% 即已看」的判定
+   * 仍会按库里已有的片长算，并没有被跳过。
    */
   saveProgress(episodeId: number, progressSeconds: number, durationSeconds?: number) {
     const duration =
