@@ -214,6 +214,11 @@ export const demoAnimes: Anime[] = [
   },
 ]
 
+/** 演示剧集的文件路径主干（目录 + 文件名，不带扩展名）：字幕与视频共用同一条主干 */
+function demoEpisodeBase(anime: Anime, no: number): string {
+  return `D:\\Anime\\${anime.title}\\[Sub] ${anime.originalTitle ?? anime.title} - ${String(no).padStart(2, '0')}`
+}
+
 /**
  * 演示数据里的外接字幕。
  *
@@ -222,14 +227,13 @@ export const demoAnimes: Anime[] = [
  * 也正好是最该让人看见的那条分流规则被藏起来了。
  *
  * 规则本身与后端 `PlaybackDefault` 同源：有外接字幕就走 PotPlayer。
- * 演示模式没有后端可问，这条规则只能在这里再写一遍 —— 守卫 check-playback.mjs 盯着它们不许走偏。
+ * 演示模式没有后端可问，这条规则只能在这里再写一遍 —— 守卫 check-playback.mjs 把前端这一份钉在规格上；后端那一份靠它自己的测试。
  */
 function demoSubtitlePath(anime: Anime, no: number, status: Episode['status']): string | null {
   if (status !== 'READY') return null
   // 让能被 3 整除的几部番（3、6、9、12）当成「整季都带了外接字幕」，其余一部都不带
   if (anime.id % 3 !== 0) return null
-  const dir = `D:\\Anime\\${anime.title}`
-  return `${dir}\\[Sub] ${anime.originalTitle ?? anime.title} - ${String(no).padStart(2, '0')}.ass`
+  return demoEpisodeBase(anime, no) + '.ass'
 }
 
 /** 依据番剧生成一套自洽的剧集数据：已看的是 READY，下一集正在下载，其余缺失 */
@@ -253,7 +257,7 @@ export function demoEpisodes(animeId: number): Episode[] {
       title: `第${no}话`,
       filePath:
         status === 'READY'
-          ? `D:\\Anime\\${anime.title}\\[Sub] ${anime.originalTitle ?? anime.title} - ${String(no).padStart(2, '0')}.mkv`
+          ? demoEpisodeBase(anime, no) + '.mkv'
           : null,
       subtitlePath,
       // 按与后端同一条规则算，不写死成对演示有利的值（规格 4.5）
