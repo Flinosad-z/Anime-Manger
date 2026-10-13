@@ -8,7 +8,8 @@ import { playbackModeOf, watchRoute } from '@/utils/playback'
 
 /**
  * 选集播放的统一入口。
- * 首页卡片、详情页集数格、AI 助手都走这里，保证提示口径一致。
+ * 首页卡片、详情页集数格、以及播放页里「改用 PotPlayer」的降级都走这里，保证提示口径一致。
+ * AI 助手的播放不走这里——它由后端工具直接拉起 PotPlayer（规格 4.7），前端只显示进度条。
  */
 export function usePlayback() {
   const ui = useUiStore()

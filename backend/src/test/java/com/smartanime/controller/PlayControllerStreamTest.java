@@ -60,7 +60,7 @@ class PlayControllerStreamTest {
     void setUp() throws IOException {
         episodeFile = dir.resolve("EP.mp4");
         byte[] bytes = new byte[2048];
-        // 用 i % 251 而不是全 0，否则「切片起点错」会被自身比对的相等掩盖
+        // 用 i % 251 而不是全 0，是为了让「长度对、内容错」这件事将来有得比；本文件当前只断言长度，不比较内容
         for (int i = 0; i < bytes.length; i++) {
             bytes[i] = (byte) (i % 251);
         }

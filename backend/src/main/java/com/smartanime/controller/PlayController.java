@@ -40,7 +40,8 @@ public class PlayController {
      * <p>这个端点**不套 R 信封** —— 它回的是字节，必须如实给 200 / 206 / 416。</p>
      *
      * <p>HEAD 由这里自己判定：判出 HEAD 时 {@code writeBody=false}，应用层便不写响应体，
-     * 也省掉「为一个 Content-Length 去整读一遍文件」。这件事现在有单测守得到 ——
+     * 也省掉把整份响应体写出去这件事（{@code Content-Length} 本来就只是文件长度，不用读文件）。
+     * 这件事现在有单测守得到 ——
      * 见 {@code PlayControllerStreamTest}（那个测试真的经过本控制器发一次 HEAD/GET）。</p>
      *
      * <p>不过真环境里 Tomcat 在容器层也会抑制 HEAD 的响应体，所以这条判定在网络上通常
