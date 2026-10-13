@@ -7,7 +7,7 @@ import SkeletonBlock from '@/components/ui/SkeletonBlock.vue'
 import { useLibraryStore } from '@/stores/library'
 import { useUiStore } from '@/stores/ui'
 import { usePlayback } from '@/composables/usePlayback'
-import { formatEpisode } from '@/utils/format'
+import { EPISODE_STATUS_TEXT, formatEpisode } from '@/utils/format'
 import { describeMediaError, streamUrl } from '@/utils/playback'
 import type { Episode } from '@/api/types'
 
@@ -65,6 +65,21 @@ function backToDetail() {
 }
 
 const asking = ref(false)
+
+/**
+ * 同一个路径（/watch/:animeId/:episodeId）在同番内换集时，Vue 会复用本组件：
+ * props.episodeId 变了、:src 也换了，但 mediaError / asking 这两个 ref 不会自己归位，
+ * READY 分支会把上一集的错误串挂到新一集下面 —— 直到（或永远等不到）新的 error 事件。
+ * 所以在 episodeId 变化时把残留清掉。默认 flush 为 'pre'，回调跑在组件重渲染之前，
+ * 渲染看到的就是清空后的值。
+ */
+watch(
+  () => props.episodeId,
+  () => {
+    mediaError.value = ''
+    asking.value = false
+  },
+)
 
 /**
  * 浏览器打不开时，我们只知道「打不开」。
@@ -148,7 +163,11 @@ async function onMediaError() {
           <p v-if="mediaError" class="watch-error">{{ mediaError }}</p>
         </template>
 
-        <EmptyState v-else title="这一集还不能播放" :description="`当前状态：${episode.status}`">
+        <EmptyState
+          v-else
+          title="这一集还不能播放"
+          :description="`当前状态：${EPISODE_STATUS_TEXT[episode.status] ?? episode.status}`"
+        >
           <button class="btn" type="button" @click="backToDetail">回到详情页</button>
         </EmptyState>
       </div>
