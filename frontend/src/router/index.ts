@@ -21,6 +21,13 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '番剧详情' },
   },
   {
+    path: '/watch/:animeId/:episodeId',
+    name: 'watch',
+    component: () => import('@/views/WatchView.vue'),
+    props: true,
+    meta: { title: '浏览器播放' },
+  },
+  {
     path: '/downloads',
     name: 'downloads',
     component: () => import('@/views/DownloadsView.vue'),
