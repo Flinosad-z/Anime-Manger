@@ -1,8 +1,10 @@
 import { ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { animeApi, describeError, playApi } from '@/api'
-import type { Anime, Episode } from '@/api/types'
+import type { Anime, Episode, PlaybackMode } from '@/api/types'
 import { useUiStore } from '@/stores/ui'
 import { formatEpisode } from '@/utils/format'
+import { playbackModeOf, watchRoute } from '@/utils/playback'
 
 /**
  * 选集播放的统一入口。
@@ -10,17 +12,33 @@ import { formatEpisode } from '@/utils/format'
  */
 export function usePlayback() {
   const ui = useUiStore()
+  const router = useRouter()
   const pending = ref<number | null>(null)
 
+  /** 按这一集的默认方式播（规格 4.5：默认值由后端算，前端只读） */
   async function playEpisode(episode: Episode, animeTitle?: string): Promise<boolean> {
+    return await playWith(episode, playbackModeOf(episode), animeTitle)
+  }
+
+  /** 显式指定方式：详情页的列表按钮、以及「浏览器打不开」的弹窗降级都走这里 */
+  async function playWith(episode: Episode, mode: PlaybackMode, animeTitle?: string): Promise<boolean> {
     if (episode.status !== 'READY') {
       ui.toast.warn('这一集还不能播放', `当前状态：${statusHint(episode.status)}`)
       return false
     }
+    const label = `${animeTitle ? `${animeTitle} · ` : ''}第 ${formatEpisode(episode.episodeNo)} 话`
+
+    if (mode === 'browser') {
+      // 浏览器播放不经过后端：跳到播放页，出流由 <video> 自己按 Range 拉。
+      // 所以这里既没有 pending、也没有成功 toast —— 播放页自己会显示发生了什么，
+      // 在这里先报一句「已开始播放」是替浏览器下结论。
+      await router.push(watchRoute(episode.animeId, episode.id))
+      return true
+    }
+
     pending.value = episode.id
     try {
       const result = await playApi.playEpisode(episode.id)
-      const label = `${animeTitle ? `${animeTitle} · ` : ''}第 ${formatEpisode(episode.episodeNo)} 话`
       if (episode.progressSeconds > 0 && episode.progressSeconds < (episode.durationSeconds ?? 0)) {
         ui.toast.success(`已从上次位置继续播放`, `${label} · 起点 ${Math.floor(episode.progressSeconds / 60)} 分`)
       } else {
@@ -63,7 +81,7 @@ export function usePlayback() {
     }
   }
 
-  return { pending, playEpisode, playAnime }
+  return { pending, playEpisode, playWith, playAnime }
 }
 
 function statusHint(status: Episode['status']): string {
