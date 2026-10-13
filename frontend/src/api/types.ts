@@ -85,6 +85,9 @@ export interface AnimeStats {
 
 export type EpisodeStatus = 'MISSING' | 'DOWNLOADING' | 'READY' | 'ERROR'
 
+/** 默认播放方式：浏览器直接播 / 拉起 PotPlayer（规格 4.5） */
+export type PlaybackMode = 'browser' | 'potplayer'
+
 export interface Episode {
   id: number
   animeId: number
@@ -98,6 +101,15 @@ export interface Episode {
   watched: boolean
   progressSeconds: number
   durationSeconds?: number | null
+  /**
+   * 这一集默认用哪种方式播。
+   *
+   * 由后端算（规格 4.5），前端不重算 —— 判定规则一旦有两处实现就会走偏。
+   * 之所以是必填：少一个字段就会静默退回旧行为，那比报错更难查。
+   */
+  playbackMode: PlaybackMode
+  /** 为什么是这个默认；没有特别理由时为空串 */
+  playbackReason: string
 }
 
 /* ---------------- 资源 ---------------- */

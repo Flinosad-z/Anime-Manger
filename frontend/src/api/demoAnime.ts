@@ -214,6 +214,24 @@ export const demoAnimes: Anime[] = [
   },
 ]
 
+/**
+ * 演示数据里的外接字幕。
+ *
+ * **必须两种都有**：如果每一集都没字幕，演示模式就永远只演示「浏览器播放」那一条路，
+ * 而真实库里带外接字幕的集默认是走 PotPlayer 的 —— 那是两套说法，
+ * 也正好是最该让人看见的那条分流规则被藏起来了。
+ *
+ * 规则本身与后端 `PlaybackDefault` 同源：有外接字幕就走 PotPlayer。
+ * 演示模式没有后端可问，这条规则只能在这里再写一遍 —— 守卫 check-playback.mjs 盯着它们不许走偏。
+ */
+function demoSubtitlePath(anime: Anime, no: number, status: Episode['status']): string | null {
+  if (status !== 'READY') return null
+  // 让能被 3 整除的几部番（3、6、9、12）当成「整季都带了外接字幕」，其余一部都不带
+  if (anime.id % 3 !== 0) return null
+  const dir = `D:\\Anime\\${anime.title}`
+  return `${dir}\\[Sub] ${anime.originalTitle ?? anime.title} - ${String(no).padStart(2, '0')}.ass`
+}
+
 /** 依据番剧生成一套自洽的剧集数据：已看的是 READY，下一集正在下载，其余缺失 */
 export function demoEpisodes(animeId: number): Episode[] {
   const anime = demoAnimes.find((a) => a.id === animeId)
@@ -227,6 +245,7 @@ export function demoEpisodes(animeId: number): Episode[] {
     let status: Episode['status'] = 'MISSING'
     if (no <= covered) status = 'READY'
     else if (no === covered + 1) status = 'DOWNLOADING'
+    const subtitlePath = demoSubtitlePath(anime, no, status)
     return {
       id: animeId * 1000 + no,
       animeId,
@@ -236,7 +255,10 @@ export function demoEpisodes(animeId: number): Episode[] {
         status === 'READY'
           ? `D:\\Anime\\${anime.title}\\[Sub] ${anime.originalTitle ?? anime.title} - ${String(no).padStart(2, '0')}.mkv`
           : null,
-      subtitlePath: null,
+      subtitlePath,
+      // 按与后端同一条规则算，不写死成对演示有利的值（规格 4.5）
+      playbackMode: subtitlePath ? 'potplayer' : 'browser',
+      playbackReason: subtitlePath ? '有外接字幕文件，改用 PotPlayer' : '',
       fileSize: status === 'READY' ? 1_073_741_824 + no * 3_145_728 : null,
       torrentHash: '560c4b4e76c9cf06d941e14fc8bacc751b344bfa',
       status,

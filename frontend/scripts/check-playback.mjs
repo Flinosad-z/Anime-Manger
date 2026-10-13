@@ -1,0 +1,216 @@
+#!/usr/bin/env node
+/**
+ * 守住「前端的播放方式常量表与地址工具跟后端契约一致，演示数据不比真后端乐观」。
+ *
+ * 为什么需要它：默认播放方式是后端算好、前端只读的（规格 4.5）。这里任何一处走偏都是**静默**的
+ * —— 缺字段的兜底方向反过来只会让用户点开一个打不开的播放页；streamUrl 指错端点只是 404；
+ * 两种方式文案撞车只是按钮看不出区别。没有一样会报错。所以必须真把仓库里那两份真模块打出来跑，
+ * 断言行为而不是源码文字。
+ *
+ * 做法：用 esbuild 把真的 `src/utils/playback.ts` 与 `src/api/demoAnime.ts` 打成一个 node 能跑的包
+ * —— 这两个模块的依赖图里没有 axios、也不引用 `@/api`，所以真模块可以直接打，不需要任何网络桩。随后：
+ *   · 断言常量表恰好是 browser / potplayer 两项，且两项文案互不相同
+ *   · 断言 playbackModeOf 照读显式值、缺字段时退回 PotPlayer（方向断言：不能反过来）
+ *   · 断言 streamUrl 指向流式端点、watchRoute 给出路由名与两个**字符串**参数
+ *   · 断言 containerHint 只提示不判定（两种结果不能一样）
+ *   · 断言四种 MediaError.code 的说法互不相同，且不替浏览器编造更具体的原因（不含具体编码名）
+ *   · 逐部番、逐集检查演示数据：两种默认方式都出现、字幕与方式成对自洽
+ *
+ * 每个场景都用 `?v=N` 重新 import 一次真包，拿到全新的 module 单例，场景之间互不影响。
+ *
+ * 跑法：`node scripts/check-playback.mjs`（或 `npm run test:frontend`）。
+ */
+import { createRequire } from 'node:module'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const frontendRoot = path.resolve(here, '..')
+
+/* ------------------------------------------------------------------
+   沙箱适配：Linux 上跑时，本机的 node_modules 里是 Windows 版 esbuild（原生二进制，
+   换平台跑不了）。用 ESBUILD_MODULE 指到一份本平台的 esbuild 即可；在 Windows 上
+   直接跑不用管这个变量，走下面默认那条。
+   ------------------------------------------------------------------ */
+async function loadEsbuild() {
+  const override = process.env.ESBUILD_MODULE
+  if (override) {
+    return (await import(pathToFileURL(override).href)).default
+  }
+  const require = createRequire(path.join(frontendRoot, 'package.json'))
+  return require('esbuild')
+}
+
+/* ------------------------------------------------------------------
+   打真包：入口只是把真模块再导出一遍，方便从 node 侧直接调。
+   ------------------------------------------------------------------ */
+const ENTRY = `
+import { PLAYBACK_METHODS, methodLabel, playbackModeOf, watchRoute, streamUrl, containerHint, describeMediaError } from '@/utils/playback'
+import { demoEpisodes } from '@/api/demoAnime'
+
+export { PLAYBACK_METHODS, methodLabel, playbackModeOf, watchRoute, streamUrl, containerHint, describeMediaError, demoEpisodes }
+`
+
+async function buildBundle() {
+  const esbuild = await loadEsbuild()
+  const workdir = mkdtempSync(path.join(tmpdir(), 'playback-'))
+  const entryPath = path.join(workdir, 'entry.ts')
+  const outfile = path.join(workdir, 'bundle.mjs')
+  writeFileSync(entryPath, ENTRY)
+
+  await esbuild.build({
+    entryPoints: [entryPath],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    outfile,
+    logLevel: 'warning',
+    plugins: [
+      {
+        name: 'smart-anime-alias',
+        setup(build) {
+          build.onResolve({ filter: /^@\// }, (args) => {
+            const rel = args.path.slice(2)
+            const abs = path.join(frontendRoot, 'src', rel)
+            return { path: /\.[a-z]+$/.test(rel) ? abs : abs + '.ts' }
+          })
+        },
+      },
+    ],
+  })
+  return { outfile, workdir }
+}
+
+/* ------------------------------------------------------------------
+   跑断言
+   ------------------------------------------------------------------ */
+
+let failed = 0
+function check(label, ok, detail) {
+  if (ok) {
+    console.log('  ok    ' + label)
+  } else {
+    failed += 1
+    console.log('  FAIL  ' + label)
+    if (detail !== undefined) console.log('        ' + detail)
+  }
+}
+
+const { outfile, workdir } = await buildBundle()
+
+// 每次 +1 换一个 URL 查询串 → 重新求值整包 → 拿到全新的模块单例。
+let seq = 0
+const fresh = () => import(pathToFileURL(outfile).href + '?v=' + ++seq)
+
+try {
+  const mod = await fresh()
+  const {
+    PLAYBACK_METHODS,
+    methodLabel,
+    playbackModeOf,
+    watchRoute,
+    streamUrl,
+    containerHint,
+    describeMediaError,
+  } = mod
+
+  // ---------------------------------------------------------------
+  console.log('1. 常量表')
+  // ---------------------------------------------------------------
+  const modes = PLAYBACK_METHODS.map((m) => m.mode).sort()
+  check('常量表恰好是 browser 与 potplayer 两项', modes.join(',') === 'browser,potplayer', modes.join(','))
+  const labels = PLAYBACK_METHODS.map((m) => m.label)
+  check('两种方式的文案不一样', new Set(labels).size === labels.length, labels.join(' / '))
+  check('每一项都有图标名', PLAYBACK_METHODS.every((m) => !!m.icon), JSON.stringify(PLAYBACK_METHODS))
+  check(
+    'methodLabel 按 mode 取到对应文案且互不相同',
+    methodLabel('browser') === labels[0] && methodLabel('potplayer') === labels[1] && labels[0] !== labels[1],
+    `${methodLabel('browser')} / ${methodLabel('potplayer')}`,
+  )
+
+  // ---------------------------------------------------------------
+  console.log('2. playbackModeOf 的方向')
+  // ---------------------------------------------------------------
+  const asBrowser = playbackModeOf({ playbackMode: 'browser', filePath: 'x.mp4' })
+  const asPot = playbackModeOf({ playbackMode: 'potplayer', filePath: 'x.ass' })
+  check('playbackModeOf 照读后端给的默认值', asBrowser === 'browser' && asPot === 'potplayer', `${asBrowser}/${asPot}`)
+  const missing = playbackModeOf({ filePath: 'x.mp4' })
+  check('字段缺失时退回 PotPlayer，而不是浏览器', missing === 'potplayer', String(missing))
+
+  // ---------------------------------------------------------------
+  console.log('3. 地址')
+  // ---------------------------------------------------------------
+  check('streamUrl 指向流式端点', streamUrl(7) === '/api/play/stream/7', streamUrl(7))
+  const r = watchRoute(3, 3001)
+  check(
+    'watchRoute 给出路由名与两个字符串参数',
+    r.name === 'watch' && r.params.animeId === '3' && r.params.episodeId === '3001',
+    JSON.stringify(r),
+  )
+
+  // ---------------------------------------------------------------
+  console.log('4. containerHint 只提示不判定')
+  // ---------------------------------------------------------------
+  check(
+    'MKV 有提示、MP4 没有',
+    containerHint({ filePath: 'D:/a/EP01.mkv' }) !== '' && containerHint({ filePath: 'D:/a/EP01.mp4' }) === '',
+    `${containerHint({ filePath: 'D:/a/EP01.mkv' })} | ${containerHint({ filePath: 'D:/a/EP01.mp4' })}`,
+  )
+
+  // ---------------------------------------------------------------
+  console.log('5. MediaError 的说法')
+  // ---------------------------------------------------------------
+  const codes = [1, 2, 3, 4].map((c) => describeMediaError(c))
+  check('四种 MediaError.code 的说法互不相同', new Set(codes).size === 4, codes.join(' | '))
+  check('未知 code 也给出说法而不是空白', describeMediaError(99).includes('99'), describeMediaError(99))
+  check(
+    '文案里不含对具体编码的断言（我们并不知道）',
+    codes.every((t) => !/HEVC|H\.?265|AV1|10bit/i.test(t)),
+    codes.join(' | '),
+  )
+
+  // ---------------------------------------------------------------
+  console.log('6. 演示模式：不能比真后端乐观')
+  // ---------------------------------------------------------------
+
+  // 逐部番、逐集检查：字幕与默认方式必须成对自洽，且方向与规格一致
+  const allEpisodes = []
+  for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+    allEpisodes.push(...mod.demoEpisodes(id))
+  }
+  check('演示数据非空（否则下面的断言全是空转）', allEpisodes.length > 0, String(allEpisodes.length))
+
+  const withSub = allEpisodes.filter((e) => e.subtitlePath)
+  const without = allEpisodes.filter((e) => !e.subtitlePath)
+  check(
+    '演示数据里两种默认方式都出现',
+    withSub.length > 0 && without.length > 0,
+    `带字幕 ${withSub.length} 集 / 不带 ${without.length} 集`,
+  )
+  check(
+    '带外接字幕的集默认走 PotPlayer',
+    withSub.every((e) => e.playbackMode === 'potplayer'),
+    `${withSub.length} 集里有 ${withSub.filter((e) => e.playbackMode === 'potplayer').length} 集符合`,
+  )
+  check(
+    '不带字幕的集默认走浏览器',
+    without.every((e) => e.playbackMode === 'browser'),
+    `${without.length} 集里有 ${without.filter((e) => e.playbackMode === 'browser').length} 集符合`,
+  )
+  check(
+    '理由与方式配套（有理由就有字幕，没字幕理由为空串）',
+    allEpisodes.every((e) => (e.subtitlePath ? !!e.playbackReason : e.playbackReason === '')),
+    allEpisodes.filter((e) => (e.subtitlePath ? !e.playbackReason : e.playbackReason !== '')).length + ' 集不配套',
+  )
+} finally {
+  rmSync(workdir, { recursive: true, force: true })
+}
+
+console.log('')
+if (failed > 0) {
+  console.log(failed + ' 项不通过')
+  process.exit(1)
+}
+console.log('全部通过')

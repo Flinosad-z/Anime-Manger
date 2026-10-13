@@ -10,7 +10,7 @@
     "build:only": "vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
-    "test:frontend": "node scripts/check-chat-streaming.mjs && node scripts/check-demo-ai.mjs",
+    "test:frontend": "node scripts/check-chat-streaming.mjs && node scripts/check-demo-ai.mjs && node scripts/check-playback.mjs",
     "test:demo": "node scripts/check-demo-ai.mjs"
   },
   "dependencies": {
