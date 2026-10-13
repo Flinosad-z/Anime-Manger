@@ -11,7 +11,8 @@ import { useLibraryStore } from '@/stores/library'
 import { usePlayback } from '@/composables/usePlayback'
 import { useUiStore } from '@/stores/ui'
 import { describeError } from '@/api'
-import type { Anime, AnimeStatus, Episode } from '@/api/types'
+import type { Anime, AnimeStatus, Episode, PlaybackMode } from '@/api/types'
+import { playbackModeOf } from '@/utils/playback'
 
 const props = defineProps<{ id: string }>()
 
@@ -72,8 +73,8 @@ async function onRemove() {
   }
 }
 
-async function onPlay(episode: Episode) {
-  await playback.playEpisode(episode, anime.value?.title)
+async function onPlay(episode: Episode, mode: PlaybackMode = playbackModeOf(episode)) {
+  await playback.playWith(episode, mode, anime.value?.title)
   // 播放成功后刷新进度，让格子立刻反映最新状态
   void library.fetchDetail(animeId.value)
 }

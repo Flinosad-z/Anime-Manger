@@ -4,7 +4,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import PosterFrame from '@/components/ui/PosterFrame.vue'
 import StatusPill from '@/components/ui/StatusPill.vue'
 import AnimeDetailActions from './AnimeDetailActions.vue'
-import type { Anime, AnimeStatus, Episode } from '@/api/types'
+import type { Anime, AnimeStatus, Episode, PlaybackMode } from '@/api/types'
 import { ANIME_STATUS_TEXT, formatDate, formatEpisode, formatWeekday } from '@/utils/format'
 import { ANIME_STATUS_TONE } from '@/utils/status'
 import { posterStyle } from '@/utils/poster'
@@ -12,7 +12,7 @@ import { posterStyle } from '@/utils/poster'
 /** 详情页头版：封面虚化铺底，把海报墙的平面变成一个有纵深的空间 */
 const props = defineProps<{ anime: Anime; episodes: Episode[] }>()
 const emit = defineEmits<{
-  (e: 'play', episode: Episode): void
+  (e: 'play', episode: Episode, mode: PlaybackMode): void
   (e: 'status', status: AnimeStatus): void
   (e: 'edit'): void
   (e: 'remove'): void
@@ -105,7 +105,7 @@ const meta = computed(() =>
           :watched="watched"
           :total="total"
           :progress="progress"
-          @play="(episode) => emit('play', episode)"
+          @play="(episode, mode) => emit('play', episode, mode)"
           @status="(status) => emit('status', status)"
           @edit="emit('edit')"
           @remove="emit('remove')"
