@@ -49,8 +49,10 @@ export const systemRoutes: DemoRoute[] = [
         durationSeconds?: number | null
       }>(body)
       ep.progressSeconds = progressSeconds ?? 0
-      // 与后端 EpisodeService.updateProgress 同一条判据：只有拿到正数片长才写，
-      // 否则只更新进度。少了这一段，演示里「看到 95% 自动变已看」永远算不出来。
+      // 存储判据与后端 EpisodeService.updateProgress 完全一致：进度总是写，
+      // 片长只有拿到正数才写（传 0 / null 时保留已有的，不抹掉）。
+      // 注意：演示模式**没有**实现后端那条「进度达到片长 95% 自动标记已看」的计算，
+      // 所以存下片长并不等于演示里会出现「自动已看」——两件事，别混。
       if (durationSeconds != null && durationSeconds > 0) ep.durationSeconds = durationSeconds
       return ok(ep)
     },

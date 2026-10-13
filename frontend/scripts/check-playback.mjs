@@ -242,6 +242,17 @@ try {
     demoEp.durationSeconds === 1500 && demoEp.progressSeconds === 200,
     `片长 ${demoEp.durationSeconds} / 进度 ${demoEp.progressSeconds}`,
   )
+
+  await matchDemoRoute({
+    method: 'PUT',
+    url: `/play/episode/${demoEp.id}/progress`,
+    data: { progressSeconds: 300, durationSeconds: 0 },
+  })
+  check(
+    '片长给 0 时与后端一样不写（保留已有的），只更新进度',
+    demoEp.durationSeconds === 1500 && demoEp.progressSeconds === 300,
+    `片长 ${demoEp.durationSeconds} / 进度 ${demoEp.progressSeconds}`,
+  )
 } finally {
   rmSync(workdir, { recursive: true, force: true })
 }
