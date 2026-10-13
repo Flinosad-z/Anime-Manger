@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.smartanime.common.BizException;
 import com.smartanime.common.PageResult;
+import com.smartanime.common.PlaybackDefault;
+import com.smartanime.common.SubtitleFinder;
 import com.smartanime.dto.AnimeDTO;
 import com.smartanime.dto.AnimeDetailDTO;
 import com.smartanime.dto.AnimeSaveRequest;
@@ -189,9 +191,20 @@ public class AnimeService {
         return result;
     }
 
+    /**
+     * 剧集实体 → 响应对象。
+     *
+     * <p>外接字幕与默认播放方式都**在这里现算**，不落库：磁盘是唯一的事实源，
+     * 用户在资源管理器里挪一下字幕文件，下一次取剧集列表就跟着变。写库方案下
+     * 老库会永远停在 null —— 入库路径对已入库的任务直接返回 ALREADY_IMPORTED，
+     * 改不动已经登记过的那些集（规格 4.2）。</p>
+     */
     public EpisodeDTO toEpisodeDto(Episode episode) {
         EpisodeDTO dto = new EpisodeDTO();
         BeanUtils.copyProperties(episode, dto);
+        dto.setSubtitlePath(SubtitleFinder.find(episode.getFilePath()));
+        dto.setPlaybackMode(PlaybackDefault.mode(dto.getSubtitlePath()));
+        dto.setPlaybackReason(PlaybackDefault.reason(dto.getSubtitlePath()));
         return dto;
     }
 

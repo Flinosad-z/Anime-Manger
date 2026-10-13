@@ -29,4 +29,14 @@ public class EpisodeDTO implements Serializable {
     private Boolean watched;
     private Integer progressSeconds;
     private Integer durationSeconds;
+
+    /**
+     * 默认播放方式：browser 或 potplayer。
+     *
+     * <p>由后端算（规格 4.5），前端只读不算 —— 判定规则一旦有两处实现就会走偏。</p>
+     */
+    private String playbackMode;
+
+    /** 为什么是这个默认；没有特别理由时为空串 */
+    private String playbackReason;
 }
