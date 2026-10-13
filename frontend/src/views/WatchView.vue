@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { playApi } from '@/api'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import SkeletonBlock from '@/components/ui/SkeletonBlock.vue'
@@ -72,12 +73,18 @@ const asking = ref(false)
  * READY 分支会把上一集的错误串挂到新一集下面 —— 直到（或永远等不到）新的 error 事件。
  * 所以在 episodeId 变化时把残留清掉。默认 flush 为 'pre'，回调跑在组件重渲染之前，
  * 渲染看到的就是清空后的值。
+ *
+ * lastSavedAt 也必须在这里归位（它同样是实例状态，换集时不会自己重置）：新一集若沿用
+ * 上一集的位置，节流判据 `now.progress - lastSavedAt < SAVE_INTERVAL_SECONDS` 会先算出
+ * 负数，结果是新一集播到超过上一集的位置之前一次都不写。声明在文件末尾不影响这里 ——
+ * 这个 watcher 不带 immediate，回调要到组件渲染后才跑，那时变量早已初始化。
  */
 watch(
   () => props.episodeId,
   () => {
     mediaError.value = ''
     asking.value = false
+    lastSavedAt = 0
   },
 )
 
@@ -109,6 +116,75 @@ async function onMediaError() {
     asking.value = false
   }
 }
+
+/* ---------------- 续播与进度回写（规格 4.5） ---------------- */
+
+/** 每 10 秒写一次：太密是白写，太疏一次意外关闭就丢得多 */
+const SAVE_INTERVAL_SECONDS = 10
+let lastSavedAt = 0
+
+function currentProgress(): { progress: number; duration: number | null } | null {
+  const video = videoRef.value
+  if (!video || !Number.isFinite(video.currentTime)) return null
+  const duration =
+    Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null
+  return { progress: video.currentTime, duration }
+}
+
+/**
+ * 写回进度。
+ *
+ * 演示模式与「浏览器打不开」时都不写：前者没有真实媒体，后者时间轴没动过。
+ * 失败只提示不打断播放 —— 丢一次进度不值得让人正在看的一集停下来。
+ */
+async function saveProgress(force = false) {
+  if (ui.demoActive || mediaError.value || !episode.value) return
+  const now = currentProgress()
+  if (!now || now.progress <= 0) return
+  if (!force && now.progress - lastSavedAt < SAVE_INTERVAL_SECONDS) return
+  lastSavedAt = now.progress
+  try {
+    await playApi.saveProgress(episode.value.id, now.progress, now.duration ?? undefined)
+  } catch {
+    /* 静默：进度是尽力而为的记录，不是这一集能不能看的前提 */
+  }
+}
+
+/**
+ * 从上次的位置接着看。
+ * 只在「有进度、且没看完」时跳 —— 看完的集从头播，否则用户重看时会莫名其妙从中间开始，
+ * 这与后端 PotPlayer 那条路带 /seek 的判据是同一个方向。
+ */
+function onLoadedMetadata() {
+  const video = videoRef.value
+  const ep = episode.value
+  if (!video || !ep) return
+  const target = ep.progressSeconds
+  const duration = Number.isFinite(video.duration) ? video.duration : 0
+  if (target > 5 && !ep.watched && (duration <= 0 || target < duration * 0.95)) {
+    video.currentTime = target
+    ui.toast.info('已从上次位置继续播放', `起点 ${Math.floor(target / 60)} 分`)
+  }
+}
+
+function onTimeUpdate() {
+  void saveProgress(false)
+}
+
+function onPause() {
+  void saveProgress(true)
+}
+
+/** 切走标签页时浏览器不保证给 unload，但一定会给 visibilitychange */
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') void saveProgress(true)
+}
+
+onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  void saveProgress(true)
+})
 </script>
 
 <template>
@@ -159,6 +235,9 @@ async function onMediaError() {
             preload="metadata"
             :src="streamUrl(episode.id)"
             @error="onMediaError"
+            @loadedmetadata="onLoadedMetadata"
+            @timeupdate="onTimeUpdate"
+            @pause="onPause"
           />
           <p v-if="mediaError" class="watch-error">{{ mediaError }}</p>
         </template>
