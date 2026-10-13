@@ -14,6 +14,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 
 /**
@@ -118,6 +121,25 @@ public class PlayService {
         status.setPlayerPath(potPlayerLauncher.locatePlayer().orElse(null));
         status.setMessage(potPlayerLauncher.describe());
         return status;
+    }
+
+    /**
+     * 取这一集在磁盘上的文件，供 {@code GET /api/play/stream/{episodeId}} 使用。
+     *
+     * <p>只接受 episodeId、不接受任意路径：同样的能力挂在 episodeId 上，
+     * 能读的是「已入库的文件」；挂在路径参数上，能读的是整块磁盘（规格 4.5）。</p>
+     */
+    public Path resolveEpisodeFile(Long episodeId) {
+        Episode episode = episodeService.getOrThrow(episodeId);
+        String filePath = episode.getFilePath();
+        if (filePath == null || filePath.isBlank()) {
+            throw BizException.notFound("该集还没有本地文件，请先下载");
+        }
+        Path path = Paths.get(filePath);
+        if (!Files.isRegularFile(path)) {
+            throw BizException.notFound("文件不在磁盘上了：" + filePath);
+        }
+        return path;
     }
 
     /** 按番剧 + 集数播放，供 AI 工具与其他 Service 调用 */

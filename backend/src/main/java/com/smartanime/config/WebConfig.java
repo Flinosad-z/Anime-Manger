@@ -19,6 +19,9 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowedOriginPatterns("http://localhost:*", "http://127.0.0.1:*")
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
+                // 前端虽然由 <video> 直接取流、不走 XHR，但跨域时这几个头默认读不到，
+                // 调试时想看一眼 Content-Range 会被挡掉，白白浪费一轮排查。
+                .exposedHeaders("Content-Range", "Accept-Ranges", "Content-Length")
                 .allowCredentials(true)
                 .maxAge(3600);
     }
