@@ -44,7 +44,14 @@ export const systemRoutes: DemoRoute[] = [
     ({ params, body }) => {
       const ep = findEpisode(Number(params[0]))
       if (!ep) return fail('未找到该剧集', 404)
-      ep.progressSeconds = parseBody<{ progressSeconds: number }>(body).progressSeconds ?? 0
+      const { progressSeconds, durationSeconds } = parseBody<{
+        progressSeconds: number
+        durationSeconds?: number | null
+      }>(body)
+      ep.progressSeconds = progressSeconds ?? 0
+      // 与后端 EpisodeService.updateProgress 同一条判据：只有拿到正数片长才写，
+      // 否则只更新进度。少了这一段，演示里「看到 95% 自动变已看」永远算不出来。
+      if (durationSeconds != null && durationSeconds > 0) ep.durationSeconds = durationSeconds
       return ok(ep)
     },
   ],

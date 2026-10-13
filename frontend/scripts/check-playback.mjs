@@ -49,8 +49,10 @@ async function loadEsbuild() {
 const ENTRY = `
 import { PLAYBACK_METHODS, methodLabel, playbackModeOf, watchRoute, streamUrl, containerHint, describeMediaError } from '@/utils/playback'
 import { demoEpisodes } from '@/api/demoAnime'
+import { matchDemoRoute } from '@/api/demoRouter'
+import { demoState, episodesOf } from '@/api/demoStore'
 
-export { PLAYBACK_METHODS, methodLabel, playbackModeOf, watchRoute, streamUrl, containerHint, describeMediaError, demoEpisodes }
+export { PLAYBACK_METHODS, methodLabel, playbackModeOf, watchRoute, streamUrl, containerHint, describeMediaError, demoEpisodes, matchDemoRoute, demoState, episodesOf }
 `
 
 async function buildBundle() {
@@ -67,6 +69,9 @@ async function buildBundle() {
     format: 'esm',
     outfile,
     logLevel: 'warning',
+    // demoStore 用 import.meta.env.VITE_DEMO_MODE 判默认模式；node 里没有 .env，
+    // 不定义的话模块一加载就 TypeError。这里给个确定值，跟本守卫验的东西无关。
+    define: { 'import.meta.env.VITE_DEMO_MODE': '"true"' },
     plugins: [
       {
         name: 'smart-anime-alias',
@@ -114,6 +119,8 @@ try {
     streamUrl,
     containerHint,
     describeMediaError,
+    matchDemoRoute,
+    episodesOf,
   } = mod
 
   // ---------------------------------------------------------------
@@ -203,6 +210,37 @@ try {
     '理由与方式配套（有理由就有字幕，没字幕理由为空串）',
     allEpisodes.every((e) => (e.subtitlePath ? !!e.playbackReason : e.playbackReason === '')),
     allEpisodes.filter((e) => (e.subtitlePath ? !e.playbackReason : e.playbackReason !== '')).length + ' 集不配套',
+  )
+
+  /* ------------------------------------------------------------------
+     演示的进度回写：片长要真的写进去，没给时不许把已有片长抹掉
+     ------------------------------------------------------------------ */
+
+  // 先让演示剧集生成出来（`episodesOf` 会缓存），再挑一集能播的
+  const demoEp = episodesOf(1).find((e) => e.status === 'READY')
+  check('拿得到一集演示剧集用于下面的断言', !!demoEp, JSON.stringify(episodesOf(1).slice(0, 2)))
+
+  const beforeDuration = demoEp.durationSeconds
+  await matchDemoRoute({
+    method: 'PUT',
+    url: `/play/episode/${demoEp.id}/progress`,
+    data: { progressSeconds: 100, durationSeconds: 1500 },
+  })
+  check(
+    '进度回写带上片长时，片长真的写进了那一集（写死成 1440 或整个漏掉都会红）',
+    demoEp.durationSeconds === 1500,
+    `${beforeDuration} → ${demoEp.durationSeconds}`,
+  )
+
+  await matchDemoRoute({
+    method: 'PUT',
+    url: `/play/episode/${demoEp.id}/progress`,
+    data: { progressSeconds: 200, durationSeconds: null },
+  })
+  check(
+    '没给片长时只更新进度，不许把已有的片长抹成 null（少了这个判断就会红）',
+    demoEp.durationSeconds === 1500 && demoEp.progressSeconds === 200,
+    `片长 ${demoEp.durationSeconds} / 进度 ${demoEp.progressSeconds}`,
   )
 } finally {
   rmSync(workdir, { recursive: true, force: true })
