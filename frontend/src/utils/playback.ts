@@ -1,4 +1,4 @@
-import type { Episode, PlaybackMode } from '@/api/types'
+import type { Episode, PlaybackMode, PlaybackPreference } from '@/api/types'
 
 /* ============================================================
    播放方式的常量表与地址工具（规格 4.5 / 7.5）
@@ -66,4 +66,69 @@ const MEDIA_ERROR_TEXT: Record<number, string> = {
 
 export function describeMediaError(code: number): string {
   return MEDIA_ERROR_TEXT[code] ?? `未知错误（code ${code}）`
+}
+
+/* ============================================================
+   默认播放方式的偏好（规格 4.5 / 7.5）
+   三档：自动（按字幕判断）是第一档，也是这个开关出现之前的行为。
+   以后要加档只在这张表里加一项，按钮与菜单结构不动。
+   ============================================================ */
+
+export interface PlaybackPreferenceOption {
+  value: PlaybackPreference
+  /** 菜单里的完整说法 */
+  label: string
+  /** 页头按钮上的短名（按钮旁边还有两个操作按钮，放不下完整说法） */
+  short: string
+  /** 选完之后给用户的一句回执，说清这一档意味着什么 */
+  hint: string
+}
+
+export const PLAYBACK_PREFERENCES: PlaybackPreferenceOption[] = [
+  {
+    value: 'auto',
+    label: '自动（按字幕判断）',
+    short: '自动',
+    hint: '有外接字幕的集走 PotPlayer，其余走浏览器',
+  },
+  {
+    value: 'browser',
+    label: '始终浏览器播放',
+    short: '浏览器',
+    hint: '有外接字幕的集也不显示字幕',
+  },
+  {
+    value: 'potplayer',
+    label: '始终 PotPlayer',
+    short: 'PotPlayer',
+    hint: '所有集都拉起本机的 PotPlayer',
+  },
+]
+
+/**
+ * 偏好对应的菜单说法。
+ *
+ * 认不得的值回 `auto` 那一项，而不是空串 —— 一个空白的按钮比一个偏保守默认值的按钮更糟：
+ * 用户会以为这个功能坏了，而实际上只是后端给了个新档位。
+ */
+export function preferenceLabelOf(preference: PlaybackPreference | null | undefined): string {
+  const hit = PLAYBACK_PREFERENCES.find((p) => p.value === preference) ?? PLAYBACK_PREFERENCES[0]
+  return hit.label
+}
+
+/** 偏好对应的按钮短名，与 preferenceLabelOf 同一套兜底 */
+export function preferenceShortOf(preference: PlaybackPreference | null | undefined): string {
+  const hit = PLAYBACK_PREFERENCES.find((p) => p.value === preference) ?? PLAYBACK_PREFERENCES[0]
+  return hit.short
+}
+
+/**
+ * 只放行那三档，且**不做大小写/空白归一化**。
+ *
+ * 后端的校验是不区分大小写的；这里严格一些是**故意**的：值的生产者只有本文件那张常量表，
+ * 多认一种写法只会多一条从没被走到的分支。演示模式照这份严格版拒绝，
+ * 于是演示比真后端更严 —— 「演示不能比真后端乐观」允许的方向。
+ */
+export function isValidPreference(value: unknown): value is PlaybackPreference {
+  return PLAYBACK_PREFERENCES.some((p) => p.value === value)
 }

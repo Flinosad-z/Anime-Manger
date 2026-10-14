@@ -1,4 +1,4 @@
-import type { Anime, Episode } from './types'
+import type { Anime, Episode, PlaybackMode, PlaybackPreference } from './types'
 
 /* ============================================================
    演示番剧与剧集（后端未就绪时使用）
@@ -226,7 +226,7 @@ function demoEpisodeBase(anime: Anime, no: number): string {
  * 而真实库里带外接字幕的集默认是走 PotPlayer 的 —— 那是两套说法，
  * 也正好是最该让人看见的那条分流规则被藏起来了。
  *
- * 规则本身与后端 `PlaybackDefault` 同源：有外接字幕就走 PotPlayer。
+ * 规则本身与后端 `PlaybackDefault` 同源（偏好三态定方向，只有 auto 才回落到字幕）。
  * 演示模式没有后端可问，这条规则只能在这里再写一遍 —— 守卫 check-playback.mjs 把前端这一份钉在规格上；后端那一份靠它自己的测试。
  */
 function demoSubtitlePath(anime: Anime, no: number, status: Episode['status']): string | null {
@@ -236,8 +236,42 @@ function demoSubtitlePath(anime: Anime, no: number, status: Episode['status']): 
   return demoEpisodeBase(anime, no) + '.ass'
 }
 
-/** 依据番剧生成一套自洽的剧集数据：已看的是 READY，下一集正在下载，其余缺失 */
-export function demoEpisodes(animeId: number): Episode[] {
+/**
+ * 演示模式下的默认方式判定 —— 与后端 `PlaybackDefault` **同一张六格表**（规格 4.5）。
+ *
+ * 演示模式没有后端可问，这条规则只能在这里再写一遍：偏好定方向，只有 auto 才回落到
+ * 「有外接字幕走 PotPlayer」。两边走偏由 `scripts/check-playback.mjs` 盯着。
+ */
+export function demoPlaybackDefault(
+  subtitlePath: string | null,
+  preference: PlaybackPreference,
+): { mode: PlaybackMode; reason: string } {
+  const hasSubtitle = !!subtitlePath
+  const subtitleReason = hasSubtitle ? '有外接字幕文件，改用 PotPlayer' : ''
+
+  if (preference === 'browser') {
+    // 六格里唯一「你设的东西让你少了个功能」的一格，必须说出来
+    return {
+      mode: 'browser',
+      reason: hasSubtitle ? '你的默认播放方式是浏览器，这一集的外接字幕不会显示' : '',
+    }
+  }
+  if (preference === 'potplayer') {
+    return { mode: 'potplayer', reason: subtitleReason }
+  }
+  // auto（以及任何认不得的值）：有没有外接字幕决定方向 —— 这个开关出现之前的行为
+  return hasSubtitle
+    ? { mode: 'potplayer', reason: subtitleReason }
+    : { mode: 'browser', reason: '' }
+}
+
+/**
+ * 依据番剧生成一套自洽的剧集数据：已看的是 READY，下一集正在下载，其余缺失。
+ *
+ * `preference` **不给默认值**：漏传时必须是个编译错误。给了默认值，漏传的表现就是
+ * 「偏好设了但界面没变」——一个静默且极难查的症状。
+ */
+export function demoEpisodes(animeId: number, preference: PlaybackPreference): Episode[] {
   const anime = demoAnimes.find((a) => a.id === animeId)
   if (!anime || !anime.totalEpisodes) return []
   const total = anime.totalEpisodes
@@ -250,6 +284,7 @@ export function demoEpisodes(animeId: number): Episode[] {
     if (no <= covered) status = 'READY'
     else if (no === covered + 1) status = 'DOWNLOADING'
     const subtitlePath = demoSubtitlePath(anime, no, status)
+    const playback = demoPlaybackDefault(subtitlePath, preference)
     return {
       id: animeId * 1000 + no,
       animeId,
@@ -261,8 +296,8 @@ export function demoEpisodes(animeId: number): Episode[] {
           : null,
       subtitlePath,
       // 按与后端同一条规则算，不写死成对演示有利的值（规格 4.5）
-      playbackMode: subtitlePath ? 'potplayer' : 'browser',
-      playbackReason: subtitlePath ? '有外接字幕文件，改用 PotPlayer' : '',
+      playbackMode: playback.mode,
+      playbackReason: playback.reason,
       fileSize: status === 'READY' ? 1_073_741_824 + no * 3_145_728 : null,
       torrentHash: '560c4b4e76c9cf06d941e14fc8bacc751b344bfa',
       status,

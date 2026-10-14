@@ -1,4 +1,4 @@
-import type { Anime, DownloadTask, Episode, Subscription } from './types'
+import type { Anime, DownloadTask, Episode, PlaybackPreference, Subscription } from './types'
 import { demoAnimes, demoDownloads, demoEpisodes, demoSubscriptions } from './demoData'
 
 /* ============================================================
@@ -60,6 +60,8 @@ const state = {
   animes: [...demoAnimes] as Anime[],
   downloads: [...demoDownloads] as DownloadTask[],
   subscriptions: [...demoSubscriptions] as Subscription[],
+  /** 演示模式的偏好在内存里，见 setDemoPlayPreference 的说明 */
+  playPreference: 'auto' as PlaybackPreference,
   episodes: new Map<number, Episode[]>(),
   lastTick: Date.now(),
   nextAnimeId: 100,
@@ -69,7 +71,7 @@ const state = {
 function episodesOf(animeId: number): Episode[] {
   let list = state.episodes.get(animeId)
   if (!list) {
-    list = demoEpisodes(animeId)
+    list = demoEpisodes(animeId, state.playPreference)
     state.episodes.set(animeId, list)
   }
   return list
@@ -133,6 +135,22 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 /** 演示模式下统一加一点延迟，让骨架屏能被看到 */
 export async function demoDelay(ms = 320): Promise<void> {
   await sleep(ms)
+}
+
+/**
+ * 改演示模式的偏好。
+ *
+ * 两件事，缺一样都会出问题：
+ *
+ * 1. **偏好只存在内存里** —— 演示模式没有后端可持久化，刷新页面就回到 auto。
+ *    这比真后端**悲观**（真后端的偏好活过一次重启），故意如此：演示里不能演成
+ *    「已经存下来了」。
+ * 2. **必须清掉剧集缓存** —— 剧集是按当时的偏好算好之后缓存的，不清就会出现
+ *    「设了但界面没变」。那正是这个功能最容易出、也最难查的症状。
+ */
+export function setDemoPlayPreference(preference: PlaybackPreference): void {
+  state.playPreference = preference
+  state.episodes.clear()
 }
 
 export { state as demoState, episodesOf }

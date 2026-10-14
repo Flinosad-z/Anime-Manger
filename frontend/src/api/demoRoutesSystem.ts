@@ -1,5 +1,6 @@
 import type { Subscription } from './types'
-import { demoDelay, demoState, fail, ok, parseBody } from './demoStore'
+import { isValidPreference } from '@/utils/playback'
+import { demoDelay, demoState, fail, ok, parseBody, setDemoPlayPreference } from './demoStore'
 import { demoHealth } from './demoData'
 import { findEpisode, type DemoRoute } from './demoHelpers'
 
@@ -55,6 +56,21 @@ export const systemRoutes: DemoRoute[] = [
       // 所以存下片长并不等于演示里会出现「自动已看」——两件事，别混。
       if (durationSeconds != null && durationSeconds > 0) ep.durationSeconds = durationSeconds
       return ok(ep)
+    },
+  ],
+
+  /* 默认播放方式偏好（与真后端同形状、同判据） */
+  ['GET', /^\/play\/preference$/, () => ok({ preference: demoState.playPreference })],
+  [
+    'PUT',
+    /^\/play\/preference$/,
+    ({ body }) => {
+      const { preference } = parseBody<{ preference?: unknown }>(body)
+      if (!isValidPreference(preference)) {
+        return fail('播放方式只能是 auto / browser / potplayer', 400)
+      }
+      setDemoPlayPreference(preference)
+      return ok({ preference })
     },
   ],
 

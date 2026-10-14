@@ -1,5 +1,5 @@
 import { get, post, put } from './request'
-import type { PlayResult, PlayStatus } from './types'
+import type { PlayPreference, PlaybackPreference, PlayResult, PlayStatus } from './types'
 
 /* 播放 — 规格 4.5 */
 
@@ -26,6 +26,19 @@ export const playApi = {
       progressSeconds: Math.round(progressSeconds),
       durationSeconds: duration,
     })
+  },
+
+  /** 读「默认播放方式」偏好（规格 4.5） */
+  preference() {
+    return get<PlayPreference>('/play/preference')
+  },
+
+  /**
+   * 设「默认播放方式」偏好。非法值后端回 `code=400`，这里会抛 `ApiError` ——
+   * 调用方要把 message 直接给用户看，别吞掉。
+   */
+  setPreference(preference: PlaybackPreference) {
+    return put<PlayPreference>('/play/preference', { preference })
   },
 
   status() {

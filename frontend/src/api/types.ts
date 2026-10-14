@@ -88,6 +88,14 @@ export type EpisodeStatus = 'MISSING' | 'DOWNLOADING' | 'READY' | 'ERROR'
 /** 默认播放方式：浏览器直接播 / 拉起 PotPlayer（规格 4.5） */
 export type PlaybackMode = 'browser' | 'potplayer'
 
+/** 「默认播放方式」偏好的三档（规格 4.5）：自动按字幕判断 / 始终浏览器 / 始终 PotPlayer */
+export type PlaybackPreference = 'auto' | 'browser' | 'potplayer'
+
+/** 偏好读写端点的响应体，GET 与 PUT 同形状 */
+export interface PlayPreference {
+  preference: PlaybackPreference
+}
+
 export interface Episode {
   id: number
   animeId: number

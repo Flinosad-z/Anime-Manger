@@ -15,6 +15,9 @@
  *   · 断言 containerHint 只提示不判定（两种结果不能一样）
  *   · 断言四种 MediaError.code 的说法互不相同，且不替浏览器编造更具体的原因（不含具体编码名）
  *   · 逐部番、逐集检查演示数据：两种默认方式都出现、字幕与方式成对自洽
+ *   · 断言偏好表恰好三档、三档的菜单说法与按钮短名互不相同，且认不得的值退回 auto 那一档
+ *   · 断言演示模式的默认方式与真后端是同一张六格表（偏好定方向，只有 auto 回落到字幕）
+ *   · 断言改了演示偏好之后剧集立刻跟着变（不清剧集缓存就会红）
  *   · 断言演示的进度回写与真后端同一判据：带片长要真的写进那一集，没给片长或给 0 时只更新进度、不许把已有片长抹掉
  *
  * 每个场景都用 `?v=N` 重新 import 一次真包，拿到全新的 module 单例，场景之间互不影响。
@@ -48,12 +51,12 @@ async function loadEsbuild() {
    打真包：入口只是把真模块再导出一遍，方便从 node 侧直接调。
    ------------------------------------------------------------------ */
 const ENTRY = `
-import { PLAYBACK_METHODS, methodLabel, playbackModeOf, watchRoute, streamUrl, containerHint, describeMediaError } from '@/utils/playback'
-import { demoEpisodes } from '@/api/demoAnime'
+import { PLAYBACK_METHODS, PLAYBACK_PREFERENCES, methodLabel, playbackModeOf, preferenceLabelOf, preferenceShortOf, isValidPreference, watchRoute, streamUrl, containerHint, describeMediaError } from '@/utils/playback'
+import { demoEpisodes, demoPlaybackDefault } from '@/api/demoAnime'
 import { matchDemoRoute } from '@/api/demoRouter'
-import { demoState, episodesOf } from '@/api/demoStore'
+import { demoState, episodesOf, setDemoPlayPreference } from '@/api/demoStore'
 
-export { PLAYBACK_METHODS, methodLabel, playbackModeOf, watchRoute, streamUrl, containerHint, describeMediaError, demoEpisodes, matchDemoRoute, demoState, episodesOf }
+export { PLAYBACK_METHODS, PLAYBACK_PREFERENCES, methodLabel, playbackModeOf, preferenceLabelOf, preferenceShortOf, isValidPreference, watchRoute, streamUrl, containerHint, describeMediaError, demoEpisodes, demoPlaybackDefault, matchDemoRoute, demoState, episodesOf, setDemoPlayPreference }
 `
 
 async function buildBundle() {
@@ -186,7 +189,8 @@ try {
   // 逐部番、逐集检查：字幕与默认方式必须成对自洽，且方向与规格一致
   const allEpisodes = []
   for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
-    allEpisodes.push(...mod.demoEpisodes(id))
+    // 这一节验的是 auto 档（这个开关出现之前的行为）；另外两档在下面的第 7 节
+    allEpisodes.push(...mod.demoEpisodes(id, 'auto'))
   }
   check('演示数据非空（否则下面的断言全是空转）', allEpisodes.length > 0, String(allEpisodes.length))
 
@@ -253,6 +257,146 @@ try {
     '片长给 0 时与后端一样不写（保留已有的），只更新进度',
     demoEp.durationSeconds === 1500 && demoEp.progressSeconds === 300,
     `片长 ${demoEp.durationSeconds} / 进度 ${demoEp.progressSeconds}`,
+  )
+
+  // ---------------------------------------------------------------
+  console.log('7. 默认播放方式偏好：三档，以及演示跟着变')
+  // ---------------------------------------------------------------
+  const prefValues = mod.PLAYBACK_PREFERENCES.map((p) => p.value)
+  check(
+    '偏好表恰好是 auto / browser / potplayer 三项',
+    prefValues.join(',') === 'auto,browser,potplayer',
+    prefValues.join(','),
+  )
+  check(
+    '三档的菜单说法互不相同',
+    new Set(mod.PLAYBACK_PREFERENCES.map((p) => p.label)).size === 3,
+    mod.PLAYBACK_PREFERENCES.map((p) => p.label).join(' / '),
+  )
+  check(
+    '三档的按钮短名互不相同，且 auto 与另外两档都不同（撞车了按钮就看不出当前是哪一档）',
+    new Set(mod.PLAYBACK_PREFERENCES.map((p) => p.short)).size === 3,
+    mod.PLAYBACK_PREFERENCES.map((p) => p.short).join(' / '),
+  )
+  check(
+    '认不得的偏好退回 auto 那一档的说法，不退化成空串',
+    mod.preferenceLabelOf('nope') === mod.preferenceLabelOf('auto') &&
+      mod.preferenceShortOf(null) === mod.preferenceShortOf('auto') &&
+      mod.preferenceLabelOf('auto') !== '' &&
+      mod.preferenceShortOf('auto') !== '',
+    `${mod.preferenceShortOf('nope')} / ${mod.preferenceLabelOf('nope')}`,
+  )
+  check(
+    '写入校验只放行那三档（多认一种写法就多一条从没被走到的分支）',
+    prefValues.every((v) => mod.isValidPreference(v)) &&
+      !mod.isValidPreference('') &&
+      !mod.isValidPreference(null) &&
+      !mod.isValidPreference('AUTO') &&
+      !mod.isValidPreference('chrome'),
+    String(mod.isValidPreference('AUTO')),
+  )
+
+  /* 演示模式的六格表：用 demoPlaybackDefault 逐格过一遍 —— 六格全测，比抽几集便宜也更准 */
+  const SUB_ASS = 'D:\\Anime\\[Sub] EP01.ass'
+  const cells = [
+    ['auto', SUB_ASS, 'potplayer', 'subtitle'],
+    ['auto', null, 'browser', 'none'],
+    ['browser', SUB_ASS, 'browser', 'forced'],
+    ['browser', null, 'browser', 'none'],
+    ['potplayer', SUB_ASS, 'potplayer', 'subtitle'],
+    ['potplayer', null, 'potplayer', 'none'],
+  ]
+  const cellOk = cells.every(([pref, sub, mode, reasonKind]) => {
+    const r = mod.demoPlaybackDefault(sub, pref)
+    if (r.mode !== mode) return false
+    if (reasonKind === 'none') return r.reason === ''
+    if (reasonKind === 'subtitle') return r.reason === '有外接字幕文件，改用 PotPlayer'
+    return r.reason !== '' && r.reason !== '有外接字幕文件，改用 PotPlayer'
+  })
+  check(
+    '演示的六格表逐格与规格一致（browser+有字幕那格要说「字幕不会显示」，不是复用另一句）',
+    cellOk,
+    cells
+      .map(([p, s, , k]) => `${p}/${s ? '有字幕' : '无字幕'}/${k}:${JSON.stringify(mod.demoPlaybackDefault(s, p))}`)
+      .join(' '),
+  )
+
+  /* 逐部番过一遍：偏好真的贯穿到剧集上，而不是只在那个纯函数里对 */
+  const demoIds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+  const allOf = (pref) => demoIds.flatMap((id) => mod.demoEpisodes(id, pref))
+  const autoAll = allOf('auto')
+  const browserAll = allOf('browser')
+  const potAll = allOf('potplayer')
+  check(
+    '三档都算出了剧集（否则下面的断言全是空转）',
+    autoAll.length > 0 && browserAll.length > 0 && potAll.length > 0,
+    `${autoAll.length}/${browserAll.length}/${potAll.length}`,
+  )
+  check(
+    'auto 档与后端同一条规则：有字幕走 PotPlayer、没字幕走浏览器',
+    autoAll.every((e) => (e.subtitlePath ? e.playbackMode === 'potplayer' : e.playbackMode === 'browser')),
+    `${autoAll.filter((e) => (e.subtitlePath ? e.playbackMode !== 'potplayer' : e.playbackMode !== 'browser')).length} 集不符`,
+  )
+  const browserSub = browserAll.filter((e) => e.subtitlePath)
+  check(
+    '始终浏览器：带字幕的集也全走浏览器（这是这一档的全部意义）',
+    browserSub.length > 0 && browserAll.every((e) => e.playbackMode === 'browser'),
+    `${browserAll.filter((e) => e.playbackMode !== 'browser').length} 集仍是 PotPlayer`,
+  )
+  check(
+    '始终浏览器时，带字幕的集要说清「字幕不会显示」，不能与 auto 档共用一句话',
+    browserSub.length > 0 &&
+      browserSub.every((e) => e.playbackReason !== '' && e.playbackReason !== '有外接字幕文件，改用 PotPlayer'),
+    browserSub.map((e) => e.playbackReason)[0],
+  )
+  check(
+    '始终 PotPlayer：没字幕的集也全走 PotPlayer，且不编造理由',
+    potAll.every((e) => e.playbackMode === 'potplayer') &&
+      potAll.every((e) => (e.subtitlePath ? !!e.playbackReason : e.playbackReason === '')),
+    `${potAll.filter((e) => e.playbackMode !== 'potplayer').length} 集仍是浏览器`,
+  )
+
+  /* 改了偏好必须立刻反映到剧集上（用 3 号：它整季都带外接字幕，两个方向都看得见） */
+  mod.setDemoPlayPreference('auto')
+  const before = mod.episodesOf(3)
+  const beforeMode = before.find((e) => e.subtitlePath)?.playbackMode
+  mod.setDemoPlayPreference('browser')
+  const after = mod.episodesOf(3)
+  check(
+    '改了演示偏好之后剧集跟着变（剧集缓存没清就会红，症状是「设了没生效」）',
+    after !== before &&
+      beforeMode === 'potplayer' &&
+      after.filter((e) => e.subtitlePath).length > 0 &&
+      after.filter((e) => e.subtitlePath).every((e) => e.playbackMode === 'browser'),
+    `${beforeMode} → ${after.find((e) => e.subtitlePath)?.playbackMode}`,
+  )
+
+  const prefRead = await mod.matchDemoRoute({ method: 'GET', url: '/play/preference' })
+  check(
+    '演示的偏好端点读回与刚设的一致',
+    prefRead.code === 0 && prefRead.data?.preference === 'browser',
+    JSON.stringify(prefRead),
+  )
+  const prefBad = await mod.matchDemoRoute({
+    method: 'PUT',
+    url: '/play/preference',
+    data: { preference: 'chrome' },
+  })
+  const prefAfterBad = await mod.matchDemoRoute({ method: 'GET', url: '/play/preference' })
+  check(
+    '演示的写入端点与后端一样拒绝认不得的值（code 400，且没有把当前值改掉）',
+    prefBad.code === 400 && prefAfterBad.data?.preference === 'browser',
+    JSON.stringify(prefBad),
+  )
+  const prefOk = await mod.matchDemoRoute({
+    method: 'PUT',
+    url: '/play/preference',
+    data: { preference: 'auto' },
+  })
+  check(
+    '演示的写入端点接受合法值并回归一化后的值',
+    prefOk.code === 0 && prefOk.data?.preference === 'auto',
+    JSON.stringify(prefOk),
   )
 } finally {
   rmSync(workdir, { recursive: true, force: true })
