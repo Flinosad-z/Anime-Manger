@@ -8,6 +8,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.time.LocalDateTime;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -15,11 +17,14 @@ import static org.mockito.Mockito.*;
 /**
  * 守着「偏好存在库里、读要兜底、写要拒绝」。
  *
- * <p>这里唯一不测的是 {@code updated_at} 有没有被填上：那一列由
- * {@code MybatisPlusConfig.metaObjectHandler} 在 SQL 生成前填，用假 Mapper 测不到 ——
- * 它由真链路（Task 5）证明。</p>
+ * <p>{@code updated_at} 被测试到的是**一半**：这里能钉住更新前实体确实被置 null
+ * （见 {@code 已有行时是update不是insert}），但「置 null 之后真的被填上当前时间」
+ * 由 {@code MybatisPlusConfig.metaObjectHandler} 在 SQL 生成前完成，用假 Mapper 测不到 ——
+ * 那一半由真链路（Task 5）证明。</p>
  */
 class PlayPreferenceServiceTest {
+
+    private static final LocalDateTime PAST = LocalDateTime.of(2020, 1, 1, 0, 0);
 
     private AppSettingMapper mapper;
     private PlayPreferenceService service;
@@ -30,10 +35,16 @@ class PlayPreferenceServiceTest {
         service = new PlayPreferenceService(mapper);
     }
 
+    /**
+     * 模拟从库里读回来的一行 —— 注意 {@code updatedAt} **不是 null**，
+     * 真实的行一定有值（建表语句给了 DEFAULT / ON UPDATE）。这个细节是必要的：
+     * 「更新前把 updated_at 置 null」那一步只有在这个字段非空时才看得出区别。
+     */
     private AppSetting row(String value) {
         AppSetting row = new AppSetting();
         row.setSettingKey(PlayPreferenceService.KEY);
         row.setSettingValue(value);
+        row.setUpdatedAt(PAST);
         return row;
     }
 
@@ -79,6 +90,16 @@ class PlayPreferenceServiceTest {
         verify(mapper).updateById(captor.capture());
         verify(mapper, never()).insert(any(AppSetting.class));
         assertEquals("potplayer", captor.getValue().getSettingValue());
+        assertNull(captor.getValue().getUpdatedAt(),
+                "更新前必须把 updated_at 置 null：strictUpdateFill 只填 null 字段，"
+                        + "带着从库里读回来的旧值更新，旧值会被显式写进 SET，"
+                        + "连 MySQL 的 ON UPDATE CURRENT_TIMESTAMP 也被压掉");
+    }
+
+    @Test
+    void 辅助方法给出的旧行带非空时间戳() {
+        assertNotNull(row("auto").getUpdatedAt(),
+                "上面那条断言全靠这个字段非空才有效；它要是退回 null，那条断言会变成永远成立");
     }
 
     @Test
