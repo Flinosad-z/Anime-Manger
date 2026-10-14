@@ -26,7 +26,10 @@ public class AppSetting implements Serializable {
      * <p>但这一行**分辨不出来**：全局 db-config 虽然是 {@code id-type: auto}，去掉 {@code type}
      * 在运行期却是 no-op —— MyBatis-Plus 3.5.7 生成 INSERT 时，回退成的 {@code AUTO} 只是给主键列
      * 多套一层 {@code <if test="settingKey != null">} 守卫，而调用方每次插入都先
-     * {@code setSettingKey(...)}，守卫必过，SQL 与保留本注解时逐字相同（实测：去掉后真链路
+     * {@code setSettingKey(...)}，守卫必过，两条 SQL 逐字节相同（两次独立探针各跑一遍真 MySQL +
+     * 真 jar + 真 PUT，后端自己打出来的都是
+     * {@code INSERT INTO app_setting ( setting_key, setting_value, updated_at ) VALUES ( ?, ?, ? )}
+     * —— 只差绑定的时间值，见 {@code outputs/e2e/evidence/pref-probe-sql-*.log}；去掉后真链路
      * 9 段全绿，见 {@code docs/04-实施计划-默认播放方式.md} Task 2 Step 11 第 5 项）。
      * 所以它表达的是意图，**不是**一条有测试守着的行为。</p>
      */
