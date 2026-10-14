@@ -7,7 +7,6 @@ import com.smartanime.mapper.AnimeMapper;
 import com.smartanime.mapper.EpisodeMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.math.BigDecimal;
