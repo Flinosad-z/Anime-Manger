@@ -115,6 +115,7 @@ class PlayPreferenceControllerTest {
     void PUT空请求体回code400而不是500() throws Exception {
         mockMvc.perform(put("/api/play/preference").contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(400));
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(containsString("auto")));
     }
 }

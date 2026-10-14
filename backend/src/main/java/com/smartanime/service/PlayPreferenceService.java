@@ -58,7 +58,12 @@ public class PlayPreferenceService {
         if (existing == null) {
             appSettingMapper.insert(row);
         } else {
-            appSettingMapper.updateById(row);
+            // 置 null 之后再更新，是为了让 MybatisPlusConfig 里那个 MetaObjectHandler
+            // 有机会把 updated_at 填成当前时间（strictUpdateFill 只填 null 字段）；
+            // 万一填充没发生，这一列也不会进 SET，MySQL 的 ON UPDATE CURRENT_TIMESTAMP 会接手。
+            // 直接更新读回来的实体不行：那个字段带着旧值，会被显式写回去，反而压掉 ON UPDATE。
+            existing.setUpdatedAt(null);
+            appSettingMapper.updateById(existing);
         }
         log.info("默认播放方式改为 {}（键 {}）", normalized, KEY);
         return normalized;

@@ -34,7 +34,10 @@ public class AppSetting implements Serializable {
     /**
      * 最后修改时间。必须带 {@code FieldFill}，否则 {@code metaObjectHandler} 不会填它 ——
      * 那里的 strictInsertFill / strictUpdateFill 只认带这一注解的字段。
-     * 建表语句里也有 DEFAULT / ON UPDATE 兜底，两边都写上是为了排查「改了没生效」时这一列一定看得见。
+     *
+     * <p>注意 strict 填充**只在字段为 null 时**生效。所以更新路径的调用方要把这个字段置 null
+     * 再更新（见 {@code PlayPreferenceService.update}），否则读回来的实体会带着旧值把它显式写回去，
+     * 连建表语句里的 {@code ON UPDATE CURRENT_TIMESTAMP} 也会被压掉。
      */
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updatedAt;
