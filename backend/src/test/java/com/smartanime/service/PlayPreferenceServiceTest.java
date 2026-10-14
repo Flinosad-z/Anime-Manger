@@ -19,8 +19,13 @@ import static org.mockito.Mockito.*;
  *
  * <p>{@code updated_at} 被测试到的是**一半**：这里能钉住更新前实体确实被置 null
  * （见 {@code 已有行时是update不是insert}），但「置 null 之后真的被填上当前时间」
- * 由 {@code MybatisPlusConfig.metaObjectHandler} 在 SQL 生成前完成，用假 Mapper 测不到 ——
- * 那一半由真链路（Task 5）证明。</p>
+ * 由 {@code MybatisPlusConfig.metaObjectHandler} 在 SQL 生成前完成，用假 Mapper 测不到。</p>
+ *
+ * <p>另一半**不能指望真链路**：建表语句给这一列的
+ * {@code DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP} 单独就能解释「有值、会前进」，
+ * 真链路区分不了是 Java 侧填的还是 MySQL 填的 —— 它能证明的只是「这一列有值且更新时前进」。
+ * Java 侧填充真的在跑这件事，由真链路里「新建番剧的响应里 {@code createdAt} 非空」那一条证明
+ * （{@code AnimeService.create} 返回的是 insert 之后的实体、不重查库，DDL 兜不住它）。</p>
  */
 class PlayPreferenceServiceTest {
 
