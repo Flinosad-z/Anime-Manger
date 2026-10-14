@@ -394,7 +394,7 @@ try {
     data: { preference: 'auto' },
   })
   check(
-    '演示的写入端点接受合法值并回归一化后的值',
+    '演示的写入端点接受合法值并原样回显（演示不做归一化：它只放行三个字面量）',
     prefOk.code === 0 && prefOk.data?.preference === 'auto',
     JSON.stringify(prefOk),
   )
