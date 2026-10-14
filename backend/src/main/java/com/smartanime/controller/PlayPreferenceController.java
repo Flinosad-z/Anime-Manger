@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 给它加一个构造参数就得连带改测试；偏好这件事与字节流本来也不是一类东西。</p>
  *
  * <p>非法值走 {@code BizException} → 全局兜底成 HTTP 200 + {@code code=400} 的信封，
- * 与项目「HTTP 恒 200、业务码看 body」的约定一致（规格 4.2）。</p>
+ * 与项目「HTTP 恒 200、业务码看 body」的约定一致（规格 4.5）。</p>
  */
 @RestController
 @RequestMapping("/api/play/preference")
