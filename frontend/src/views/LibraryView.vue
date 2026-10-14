@@ -9,6 +9,7 @@ import StatTile from '@/components/ui/StatTile.vue'
 import NowScreening from '@/components/anime/NowScreening.vue'
 import LibraryFilterBar from '@/components/anime/LibraryFilterBar.vue'
 import AnimeFormModal from '@/components/anime/AnimeFormModal.vue'
+import DefaultPlaybackPicker from '@/components/anime/DefaultPlaybackPicker.vue'
 import { useLibraryStore } from '@/stores/library'
 import { usePlayback } from '@/composables/usePlayback'
 import type { Anime, AnimeStatus } from '@/api/types'
@@ -97,6 +98,7 @@ onMounted(() => {
         </p>
       </div>
       <div class="row">
+        <DefaultPlaybackPicker />
         <button class="btn" type="button" @click="router.push({ name: 'discover' })">
           <AppIcon name="discover" :size="15" />
           找资源
