@@ -21,10 +21,14 @@ import java.time.LocalDateTime;
 public class AppSetting implements Serializable {
 
     /**
-     * 主键就是键名本身，所以必须显式写 {@link IdType#INPUT}。
+     * 主键就是键名本身，由业务侧给定 —— 这张表没有自增列，所以显式声明 {@link IdType#INPUT}。
      *
-     * <p>全局 db-config 是 {@code id-type: auto}，而这张表没有自增列 ——
-     * 少了这一行，MyBatis-Plus 插入时会照全局配置去取自增主键，生成的 SQL 直接不合法。</p>
+     * <p>但这一行**分辨不出来**：全局 db-config 虽然是 {@code id-type: auto}，去掉 {@code type}
+     * 在运行期却是 no-op —— MyBatis-Plus 3.5.7 生成 INSERT 时，回退成的 {@code AUTO} 只是给主键列
+     * 多套一层 {@code <if test="settingKey != null">} 守卫，而调用方每次插入都先
+     * {@code setSettingKey(...)}，守卫必过，SQL 与保留本注解时逐字相同（实测：去掉后真链路
+     * 9 段全绿，见 {@code docs/04-实施计划-默认播放方式.md} Task 2 Step 11 第 5 项）。
+     * 所以它表达的是意图，**不是**一条有测试守着的行为。</p>
      */
     @TableId(value = "setting_key", type = IdType.INPUT)
     private String settingKey;
