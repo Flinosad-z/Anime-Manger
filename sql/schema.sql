@@ -163,6 +163,21 @@ CREATE TABLE `play_history` (
 
 
 -- ------------------------------------------------------------
+-- 单行键值配置表（用户在界面里改、且必须活过一次重启的偏好）
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `app_setting`;
+CREATE TABLE `app_setting` (
+  `setting_key`   VARCHAR(64)  NOT NULL COMMENT '键名',
+  `setting_value` VARCHAR(255) DEFAULT NULL COMMENT '值',
+  `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后修改时间',
+  PRIMARY KEY (`setting_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='单行键值配置表';
+
+-- 这张表一开始是空的：读的时候没有这一行就按 auto 处理（规格 4.5），第一次在界面上改才会写入。
+-- 所以这里**故意不插初始行** —— 新装的库和升级上来的库走的是同一条路径，少一个状态少一类 bug。
+
+
+-- ------------------------------------------------------------
 -- 初始化示例数据（可选，不需要可跳过）
 -- ------------------------------------------------------------
 INSERT INTO `anime` (`title`, `original_title`, `bangumi_id`, `mikan_bangumi_id`,

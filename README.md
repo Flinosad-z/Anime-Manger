@@ -85,9 +85,16 @@ mysql -u root -p < sql/schema.sql
 > 每张表前都有 `DROP TABLE IF EXISTS`，执行它会先删表再重建 —— **已有的番剧、观看记录、下载任务会全部清空**。
 >
 > - 第一次装，库是空的 → 直接跑。
-> - 已经有数据了 → 别跑。比如本次新增的 `subscription.subgroup_name` 列，应该这样单独补：
+> - 已经有数据了 → 别跑。比如本次新增的 `app_setting` 表与 `subscription.subgroup_name` 列，应该这样单独补：
 >
 >   ```sql
+>   CREATE TABLE IF NOT EXISTS `app_setting` (
+>     `setting_key`   VARCHAR(64)  NOT NULL COMMENT '键名',
+>     `setting_value` VARCHAR(255) DEFAULT NULL COMMENT '值',
+>     `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后修改时间',
+>     PRIMARY KEY (`setting_key`)
+>   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='单行键值配置表';
+>
 >   ALTER TABLE subscription ADD COLUMN subgroup_name VARCHAR(191) DEFAULT NULL
 >         COMMENT '字幕组名称' AFTER subgroup_id;
 >   ```

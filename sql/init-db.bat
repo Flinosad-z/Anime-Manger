@@ -13,8 +13,12 @@ echo.
 echo   番剧库还是空的（第一次装）  -^> 直接执行
 echo   已经下过番、有观看记录了    -^> 千万别执行，会清空
 echo.
-echo 如果只是要给已有的 subscription 表补上本次新增的 subgroup_name 列，
-echo 请改用这条 ALTER，不要跑本脚本：
+echo 如果只是要给已有的库补上本次新增的表和列，
+echo 请改用下面这两句，不要跑本脚本：
+echo   CREATE TABLE IF NOT EXISTS app_setting (
+echo     setting_key VARCHAR(64) NOT NULL, setting_value VARCHAR(255) DEFAULT NULL,
+echo     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+echo     PRIMARY KEY (setting_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 echo   ALTER TABLE subscription ADD COLUMN subgroup_name VARCHAR(191) DEFAULT NULL
 echo         COMMENT '字幕组名称' AFTER subgroup_id;
 echo.
@@ -93,7 +97,7 @@ echo.
  "SELECT TABLE_NAME AS 表名, TABLE_COMMENT AS 注释 FROM information_schema.TABLES WHERE TABLE_SCHEMA='smart_anime' ORDER BY TABLE_NAME;"
 
 echo.
-echo 期望看到 6 张表：anime / download_task / episode / play_history / resource / subscription
+echo 期望看到 7 张表：anime / app_setting / download_task / episode / play_history / resource / subscription
 echo 以及一条示例数据：葬送的芙莉莲
 echo.
 pause

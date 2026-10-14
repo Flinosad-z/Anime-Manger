@@ -7,6 +7,7 @@ import com.smartanime.mapper.AnimeMapper;
 import com.smartanime.mapper.EpisodeMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -15,6 +16,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 守着「外接字幕与默认播放方式是在取剧集时现算的」。
@@ -22,14 +24,19 @@ import static org.mockito.Mockito.mock;
  * 为什么必须现算：入库路径对已入库的任务直接返回 ALREADY_IMPORTED，
  * 若把结果写进 episode.subtitle_path，用户库里**已有的**剧集永远停在 null，
  * 功能等于对老用户没上线。
+ *
+ * <p>三个 auto 档的用例故意不给 {@code playPreferenceService} 打桩：Mockito 对 String 返回 null，
+ * 而 null 按规格归一化成 auto —— 也就是这个开关出现之前的行为。要测另外两档的用例自己打桩。</p>
  */
 class EpisodeDtoPlaybackFieldsTest {
 
     @TempDir
     Path dir;
 
+    private final PlayPreferenceService playPreferenceService = mock(PlayPreferenceService.class);
+
     private final AnimeService service =
-            new AnimeService(mock(AnimeMapper.class), mock(EpisodeMapper.class));
+            new AnimeService(mock(AnimeMapper.class), mock(EpisodeMapper.class), playPreferenceService);
 
     private Episode episode(String fileName) {
         Episode episode = new Episode();
@@ -67,5 +74,28 @@ class EpisodeDtoPlaybackFieldsTest {
 
         assertNull(dto.getSubtitlePath());
         assertEquals(PlaybackDefault.BROWSER, dto.getPlaybackMode());
+    }
+
+    @Test
+    void 偏好浏览器时有字幕的集也走浏览器且说清字幕不会显示() throws IOException {
+        when(playPreferenceService.current()).thenReturn(PlaybackDefault.BROWSER);
+        Files.writeString(dir.resolve("EP01.ass"), "s");
+
+        EpisodeDTO dto = service.toEpisodeDto(episode("EP01.mkv"));
+
+        assertNotNull(dto.getSubtitlePath(), "字幕还是照找 —— 偏好只改默认指向，不改发现结果");
+        assertEquals(PlaybackDefault.BROWSER, dto.getPlaybackMode());
+        assertEquals(PlaybackDefault.FORCED_BROWSER_REASON, dto.getPlaybackReason());
+    }
+
+    @Test
+    void 偏好potplayer时没字幕的集也走potplayer() {
+        when(playPreferenceService.current()).thenReturn(PlaybackDefault.POTPLAYER);
+
+        EpisodeDTO dto = service.toEpisodeDto(episode("EP01.mkv"));
+
+        assertNull(dto.getSubtitlePath());
+        assertEquals(PlaybackDefault.POTPLAYER, dto.getPlaybackMode());
+        assertEquals("", dto.getPlaybackReason());
     }
 }

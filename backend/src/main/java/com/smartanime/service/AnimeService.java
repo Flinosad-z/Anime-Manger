@@ -46,6 +46,7 @@ public class AnimeService {
 
     private final AnimeMapper animeMapper;
     private final EpisodeMapper episodeMapper;
+    private final PlayPreferenceService playPreferenceService;
 
     // ------------------------------------------------------------------
     // 查询
@@ -203,8 +204,12 @@ public class AnimeService {
         EpisodeDTO dto = new EpisodeDTO();
         BeanUtils.copyProperties(episode, dto);
         dto.setSubtitlePath(SubtitleFinder.find(episode.getFilePath()));
-        dto.setPlaybackMode(PlaybackDefault.mode(dto.getSubtitlePath(), PlaybackDefault.AUTO));
-        dto.setPlaybackReason(PlaybackDefault.reason(dto.getSubtitlePath(), PlaybackDefault.AUTO));
+        // 偏好放到这里读、不缓存（规格 4.5）：一次主键点查的代价，比上面那次目录扫描小得多，
+        // 而缓存的代价是「改了偏好没生效」这类查不出来的问题。
+        // 放在 toEpisodeDto 里而不是调用方，是因为 EpisodeService 也走这个方法。
+        String preference = playPreferenceService.current();
+        dto.setPlaybackMode(PlaybackDefault.mode(dto.getSubtitlePath(), preference));
+        dto.setPlaybackReason(PlaybackDefault.reason(dto.getSubtitlePath(), preference));
         return dto;
     }
 
