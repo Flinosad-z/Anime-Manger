@@ -203,8 +203,8 @@ public class AnimeService {
         EpisodeDTO dto = new EpisodeDTO();
         BeanUtils.copyProperties(episode, dto);
         dto.setSubtitlePath(SubtitleFinder.find(episode.getFilePath()));
-        dto.setPlaybackMode(PlaybackDefault.mode(dto.getSubtitlePath()));
-        dto.setPlaybackReason(PlaybackDefault.reason(dto.getSubtitlePath()));
+        dto.setPlaybackMode(PlaybackDefault.mode(dto.getSubtitlePath(), PlaybackDefault.AUTO));
+        dto.setPlaybackReason(PlaybackDefault.reason(dto.getSubtitlePath(), PlaybackDefault.AUTO));
         return dto;
     }
 
