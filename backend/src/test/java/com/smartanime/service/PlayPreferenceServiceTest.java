@@ -21,11 +21,15 @@ import static org.mockito.Mockito.*;
  * （见 {@code 已有行时是update不是insert}），但「置 null 之后真的被填上当前时间」
  * 由 {@code MybatisPlusConfig.metaObjectHandler} 在 SQL 生成前完成，用假 Mapper 测不到。</p>
  *
- * <p>另一半**不能指望真链路**：建表语句给这一列的
- * {@code DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP} 单独就能解释「有值、会前进」，
- * 真链路区分不了是 Java 侧填的还是 MySQL 填的 —— 它能证明的只是「这一列有值且更新时前进」。
- * Java 侧填充真的在跑这件事，由真链路里「新建番剧的响应里 {@code createdAt} 非空」那一条证明
- * （{@code AnimeService.create} 返回的是 insert 之后的实体、不重查库，DDL 兜不住它）。</p>
+ * <p>另一半（「置 null 之后真的被填上当前时间」）分两条路，能证到的程度不一样：**插入**路径上
+ * 「处理器真的写值了」由真链路证明，而且**真区分得了** —— 带 {@code @TableField(fill = …)} 的字段
+ * 在 INSERT 里是被**无条件**列进列名表的，实测去掉填充，那条语句就是
+ * {@code INSERT INTO app_setting (setting_key, setting_value, updated_at) VALUES (?,?,?)}，
+ * MySQL 直接报 {@code Column 'updated_at' cannot be null}。**更新**路径上这一半证不了：
+ * 更新时字段为 null 会被从 SET 里省掉、由建表语句的 {@code ON UPDATE CURRENT_TIMESTAMP} 接管，
+ * 处理器跑没跑结果一样 —— 所以这里也不假装测它。更新路径真正要区分的是另一件事：把从库里读回来
+ * 的旧值显式写回，会连 {@code ON UPDATE} 一起压掉（那一列会停在旧值上）—— 那由真链路的
+ * 「{@code updated_at} 严格前进」抓住。</p>
  */
 class PlayPreferenceServiceTest {
 
